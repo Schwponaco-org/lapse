@@ -141,7 +141,7 @@ Open `http://your-host:8080` for the web interface. It has no login, so keep it 
 
 Watch the first run with `docker compose logs -f lapse` to check that subtitles were paired with the right videos.
 
-`latest` is rebuilt whenever something is merged. Every release also has its own tag, such as `ghcr.io/schwponaco-org/lapse:2.5.1`, if you want to stay on one version.
+`latest` is rebuilt whenever something is merged. Every release also has its own tag, such as `ghcr.io/schwponaco-org/lapse:2.6.0`, if you want to stay on one version.
 
 The web interface, every setting, translation and how files are paired are in [docs/docker.md](docs/docker.md).
 

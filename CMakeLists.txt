@@ -18,7 +18,7 @@
 cmake_minimum_required(VERSION 3.22)
 
 project(lapse
-    VERSION 2.5.1
+    VERSION 2.6.0
     DESCRIPTION "Language-agnostic subtitle synchronization engine"
     LANGUAGES C CXX)
 
@@ -250,7 +250,9 @@ if(ZLIB_FOUND)
     target_link_libraries(lapse PRIVATE ZLIB::ZLIB)
 endif()
 
-if(NOT MSVC)
+if(MSVC)
+    target_compile_options(lapse PRIVATE /utf-8)
+else()
     target_compile_options(lapse PRIVATE -fno-math-errno)
 endif()
 
