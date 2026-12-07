@@ -53,21 +53,18 @@ case "$TARGET" in
     linux-musl)
         CACHE=${ORT_CACHE:-$WORK/built}
         if [ ! -f "$CACHE/libonnxruntime.so.${VERSION}" ]; then
+            [ "$VERSION" = 1.28.0 ] || { echo "No musl onnxruntime for $VERSION"; exit 1; }
+            case "$(uname -m)" in
+                x86_64) NAME=lapse-linux-musl-amd64 SHA=5b23d908043e42542260edf7b0c97d0eb86b78ae40ed4f0b8ba7798736929a37 ;;
+                aarch64) NAME=lapse-linux-musl-arm64 SHA=a50e68c31ca9369c9dcd6333e6b1c30ed4df732dd9dd92232f4489cb9333c136 ;;
+                *) echo "No musl onnxruntime for $(uname -m)"; exit 1 ;;
+            esac
             curl -fsSL --retry 10 --retry-all-errors --retry-delay 30 --connect-timeout 20 -o ort.tgz \
-                "https://github.com/microsoft/onnxruntime/archive/refs/tags/v${VERSION}.tar.gz"
-            tar xf ort.tgz
-            cmake -S "onnxruntime-${VERSION}/cmake" -B ort-build -G Ninja \
-                -DCMAKE_BUILD_TYPE=MinSizeRel \
-                -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-                -DCMAKE_CXX_FLAGS="-Wno-error -U_FORTIFY_SOURCE" \
-                -DCMAKE_SHARED_LINKER_FLAGS="-static-libgcc -static-libstdc++ -Wl,--strip-all" \
-                -Donnxruntime_BUILD_SHARED_LIB=ON \
-                -Donnxruntime_BUILD_UNIT_TESTS=OFF \
-                -Donnxruntime_ENABLE_PYTHON=OFF \
-                -Donnxruntime_DISABLE_ML_OPS=ON
-            cmake --build ort-build --target onnxruntime
+                "https://github.com/Schwponaco-org/lapse/releases/download/v2.5.1/${NAME}.tar.gz"
+            echo "${SHA}  ort.tgz" | sha256sum -c -
+            tar xf ort.tgz "${NAME}/libonnxruntime.so"
             mkdir -p "$CACHE"
-            cp "ort-build/libonnxruntime.so.${VERSION}" "$CACHE/"
+            cp "${NAME}/libonnxruntime.so" "$CACHE/libonnxruntime.so.${VERSION}"
         fi
         cp "$CACHE/libonnxruntime.so.${VERSION}" "$DEST/libonnxruntime.so"
         ;;
