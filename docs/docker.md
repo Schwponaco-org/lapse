@@ -57,7 +57,7 @@ services:
 
 There is no login, so keep the port on your own network. Results are cached under `/data/cache`, like the rest of the container's work.
 
-`GET /api/version` answers `{"version": "2.5.0"}`.
+`GET /api/version` answers `{"version": "2.6.0"}`.
 
 `POST /api/sync` takes a JSON body:
 
