@@ -44,6 +44,8 @@ _folders_lock = threading.Lock()
 def db():
     conn = sqlite3.connect(config["db_path"], timeout=30)
     conn.row_factory = sqlite3.Row
+    # LIKE only ignores case for a to z
+    conn.create_function("has", 2, lambda text, words: words in (text or "").lower())
     return conn
 
 
@@ -114,11 +116,6 @@ def int_param(query, name, default, lo=None, hi=None):
     return value
 
 
-def like_pattern(text):
-    escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    return "%" + escaped + "%"
-
-
 def summary(conn=None):
     close = conn is None
     if close:
@@ -174,9 +171,8 @@ def jobs_page(query):
         where.append("status = ?")
         params.append(status)
     if search:
-        pat = like_pattern(search)
-        where.append("(srt_path LIKE ? ESCAPE '\\' OR video_path LIKE ? ESCAPE '\\')")
-        params.extend([pat, pat])
+        where.append("has(srt_path || ' ' || video_path, ?)")
+        params.append(search.lower())
     if below is not None:
         where.append("confidence IS NOT NULL AND confidence < ?")
         params.append(below)
@@ -231,13 +227,9 @@ def translations_page(query):
     where_sql = ""
     params = []
     if search:
-        pat = like_pattern(search)
-        where_sql = (
-            " WHERE (source_path LIKE ? ESCAPE '\\' OR output_path LIKE ? ESCAPE '\\'"
-            " OR language LIKE ? ESCAPE '\\' OR status LIKE ? ESCAPE '\\'"
-            " OR COALESCE(detail, '') LIKE ? ESCAPE '\\')"
-        )
-        params = [pat, pat, pat, pat, pat]
+        where_sql = (" WHERE has(source_path || ' ' || output_path || ' ' || language"
+                     " || ' ' || status || ' ' || COALESCE(detail, ''), ?)")
+        params = [search.lower()]
 
     conn = db()
     try:

@@ -57,6 +57,7 @@
   }
   .mark { font-size: 15px; font-weight: 700; letter-spacing: .18em; margin-right: auto; }
   .state { display: flex; align-items: center; gap: 7px; color: var(--dim); font-size: 12px; }
+  .state[hidden] { display: none; }
   header .state { color: #9aa0a6; }
 
   nav { display: flex; padding: 0 18px; background: var(--panel); border-bottom: 1px solid var(--line); }
@@ -1017,12 +1018,15 @@ $("tiles").onclick = e => {
   const tile = e.target.closest(".tile");
   if (!tile) return;
   filter = tile.dataset.filter;
+  clearSelection();
   jobPage = 1;
   drawTiles();
   loadJobs(true);
 };
 
+// a ticked row the filter hides must not be part of the next undo or convert
 const onJobsFilter = debounce(() => {
+  clearSelection();
   jobPage = 1;
   loadJobs(true);
 }, 200);
@@ -1060,11 +1064,13 @@ $("all").onchange = e => {
   syncSelectionUI();
 };
 
-$("clearSelected").onclick = () => {
+function clearSelection() {
   selected.clear();
   document.querySelectorAll("#rows input[type=checkbox]").forEach(box => box.checked = false);
   syncSelectionUI();
-};
+}
+
+$("clearSelected").onclick = clearSelection;
 
 const onTransFilter = debounce(() => {
   transPage = 1;
