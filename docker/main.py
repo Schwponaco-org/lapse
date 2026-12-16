@@ -239,6 +239,18 @@ def init_db():
         CREATE UNIQUE INDEX IF NOT EXISTS idx_sync_jobs_video_srt
         ON sync_jobs(video_path, srt_path)
     """)
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS idx_sync_jobs_status
+        ON sync_jobs(status)
+    """)
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS idx_sync_jobs_created_at
+        ON sync_jobs(created_at DESC, id DESC)
+    """)
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS idx_sync_jobs_confidence
+        ON sync_jobs(confidence)
+    """)
     for name, kind in [("slope", "REAL"), ("intercept_ms", "REAL"), ("offset_ms", "REAL"),
                         ("confidence", "REAL"), ("srt_mtime", "REAL"), ("attempts", "INTEGER DEFAULT 0")]:
         try:

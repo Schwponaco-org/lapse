@@ -21,15 +21,24 @@ import sqlite3
 import subprocess
 import subs
 import threading
+import time
 import translate
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PAGE = os.path.join(HERE, "index.html")
 TIMEOUT = int(os.environ.get("TIMEOUT", "1800"))
+DEFAULT_PAGE_SIZE = 100
+MAX_PAGE_SIZE = 500
+FOLDER_TTL = 60
+JOB_SORTS = {"srt_path", "video_path", "offset_ms", "confidence", "created_at", "status", "id"}
+NULLABLE_SORTS = {"offset_ms", "confidence"}
 
 config = {}
 waiting = queue.Queue()
+_folders_cache = {"at": 0.0, "roots": None, "items": []}
+_folders_lock = threading.Lock()
 
 
 def db():
@@ -48,59 +57,270 @@ def save_setting(conn, key, value):
     conn.commit()
 
 
-def folders():
+def scan_folders():
     found = []
     for root in config["roots"]:
         found.append(root)
+        sub = []
         try:
-            names = sorted(os.listdir(root))
+            with os.scandir(root) as entries:
+                for entry in entries:
+                    if entry.name.startswith("."):
+                        continue
+                    try:
+                        if entry.is_dir():
+                            sub.append(os.path.join(root, entry.name))
+                    except OSError:
+                        continue
         except OSError:
             continue
-        for name in names:
-            path = os.path.join(root, name)
-            if not name.startswith(".") and os.path.isdir(path):
-                found.append(path)
+        sub.sort()
+        found.extend(sub)
     return found
+
+
+def folders(refresh=False):
+    now = time.monotonic()
+    roots = tuple(config["roots"])
+    with _folders_lock:
+        if (not refresh and _folders_cache["roots"] == roots
+                and now - _folders_cache["at"] < FOLDER_TTL):
+            return _folders_cache["items"]
+    found = scan_folders()
+    with _folders_lock:
+        _folders_cache["at"] = time.monotonic()
+        _folders_cache["roots"] = roots
+        _folders_cache["items"] = found
+    return found
+
+
+def param(query, name, default=""):
+    values = query.get(name)
+    if not values:
+        return default
+    return values[0].strip()
+
+
+def int_param(query, name, default, lo=None, hi=None):
+    raw = param(query, name)
+    try:
+        value = int(raw) if raw else default
+    except ValueError:
+        value = default
+    if lo is not None and value < lo:
+        value = lo
+    if hi is not None and value > hi:
+        value = hi
+    return value
+
+
+def like_pattern(text):
+    escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return "%" + escaped + "%"
+
+
+def summary(conn=None):
+    close = conn is None
+    if close:
+        conn = db()
+    try:
+        counts = {}
+        for status, total in conn.execute("SELECT status, COUNT(*) FROM sync_jobs GROUP BY status"):
+            counts[status] = total
+        count_embedded = setting(conn, "count_embedded", "0") == "1"
+        return {
+            "paused": setting(conn, "paused", "0") == "1",
+            "translate": {
+                "ready": translate.ready(),
+                "provider": translate.PROVIDER,
+                "targets": translate.TARGETS,
+                "waiting": waiting.qsize(),
+            },
+            "engine": json.loads(setting(conn, "engine", "{}")),
+            "count_embedded": count_embedded,
+            "films": films(conn, count_embedded),
+            "interval": int(setting(conn, "scan_interval", config["interval"])),
+            "excluded": json.loads(setting(conn, "excluded", "[]")),
+            "roots": config["roots"],
+            "counts": counts,
+            "queued": config["jobs"].qsize(),
+        }
+    finally:
+        if close:
+            conn.close()
+
+
+def jobs_page(query):
+    page = int_param(query, "page", 1, lo=1)
+    per_page = int_param(query, "per_page", DEFAULT_PAGE_SIZE, lo=1, hi=MAX_PAGE_SIZE)
+    status = param(query, "status")
+    search = param(query, "search")
+    below_raw = param(query, "below")
+    below = None
+    if below_raw:
+        try:
+            below = float(below_raw)
+        except ValueError:
+            below = None
+
+    sort = param(query, "sort", "created_at")
+    if sort not in JOB_SORTS:
+        sort = "created_at"
+    order = "ASC" if param(query, "order", "desc").lower() == "asc" else "DESC"
+
+    where = []
+    params = []
+    if status:
+        where.append("status = ?")
+        params.append(status)
+    if search:
+        pat = like_pattern(search)
+        where.append("(srt_path LIKE ? ESCAPE '\\' OR video_path LIKE ? ESCAPE '\\')")
+        params.extend([pat, pat])
+    if below is not None:
+        where.append("confidence IS NOT NULL AND confidence < ?")
+        params.append(below)
+
+    where_sql = (" WHERE " + " AND ".join(where)) if where else ""
+    if sort in NULLABLE_SORTS:
+        order_sql = "ORDER BY (%s IS NULL) ASC, %s %s, id DESC" % (sort, sort, order)
+    elif sort == "id":
+        order_sql = "ORDER BY id %s" % order
+    else:
+        order_sql = "ORDER BY %s %s, id DESC" % (sort, order)
+
+    conn = db()
+    try:
+        total = conn.execute("SELECT COUNT(*) FROM sync_jobs").fetchone()[0]
+        if where:
+            filtered = conn.execute(
+                "SELECT COUNT(*) FROM sync_jobs" + where_sql, params
+            ).fetchone()[0]
+        else:
+            filtered = total
+
+        pages = max(1, (filtered + per_page - 1) // per_page)
+        if page > pages:
+            page = pages
+        offset = (page - 1) * per_page
+
+        rows = conn.execute(
+            "SELECT id, video_path, srt_path, offset_ms, confidence, status, attempts,"
+            " backup_path, created_at FROM sync_jobs" + where_sql + " " + order_sql +
+            " LIMIT ? OFFSET ?",
+            params + [per_page, offset],
+        ).fetchall()
+    finally:
+        conn.close()
+
+    return {
+        "jobs": [dict(row) for row in rows],
+        "total": total,
+        "filtered": filtered,
+        "page": page,
+        "per_page": per_page,
+        "pages": pages,
+    }
+
+
+def translations_page(query):
+    page = int_param(query, "page", 1, lo=1)
+    per_page = int_param(query, "per_page", DEFAULT_PAGE_SIZE, lo=1, hi=MAX_PAGE_SIZE)
+    search = param(query, "search")
+
+    where_sql = ""
+    params = []
+    if search:
+        pat = like_pattern(search)
+        where_sql = (
+            " WHERE (source_path LIKE ? ESCAPE '\\' OR output_path LIKE ? ESCAPE '\\'"
+            " OR language LIKE ? ESCAPE '\\' OR status LIKE ? ESCAPE '\\'"
+            " OR COALESCE(detail, '') LIKE ? ESCAPE '\\')"
+        )
+        params = [pat, pat, pat, pat, pat]
+
+    conn = db()
+    try:
+        total = conn.execute("SELECT COUNT(*) FROM translations").fetchone()[0]
+        if where_sql:
+            filtered = conn.execute(
+                "SELECT COUNT(*) FROM translations" + where_sql, params
+            ).fetchone()[0]
+        else:
+            filtered = total
+
+        pages = max(1, (filtered + per_page - 1) // per_page)
+        if page > pages:
+            page = pages
+        offset = (page - 1) * per_page
+
+        rows = conn.execute(
+            "SELECT id, source_path, output_path, language, provider, status, detail, created_at"
+            " FROM translations" + where_sql + " ORDER BY id DESC LIMIT ? OFFSET ?",
+            params + [per_page, offset],
+        ).fetchall()
+    finally:
+        conn.close()
+
+    return {
+        "translations": [dict(row) for row in rows],
+        "total": total,
+        "filtered": filtered,
+        "page": page,
+        "per_page": per_page,
+        "pages": pages,
+    }
+
+
+def folders_page(query):
+    page = int_param(query, "page", 1, lo=1)
+    per_page = int_param(query, "per_page", DEFAULT_PAGE_SIZE, lo=1, hi=MAX_PAGE_SIZE)
+    search = param(query, "search")
+    refresh = param(query, "refresh") == "1"
+
+    found = folders(refresh=refresh)
+    total = len(found)
+    if search:
+        needle = search.lower()
+        matched = [path for path in found if needle in path.lower()]
+    else:
+        matched = found
+
+    filtered = len(matched)
+    pages = max(1, (filtered + per_page - 1) // per_page)
+    if page > pages:
+        page = pages
+    start = (page - 1) * per_page
+
+    return {
+        "folders": matched[start:start + per_page],
+        "total": total,
+        "filtered": filtered,
+        "page": page,
+        "per_page": per_page,
+        "pages": pages,
+        "roots": config["roots"],
+    }
 
 
 def state():
     conn = db()
-    rows = conn.execute(
-        "SELECT id, video_path, srt_path, offset_ms, confidence, status, attempts,"
-        " backup_path, created_at FROM sync_jobs ORDER BY id DESC LIMIT 2000"
-    ).fetchall()
-
-    counts = {}
-    for status, total in conn.execute("SELECT status, COUNT(*) FROM sync_jobs GROUP BY status"):
-        counts[status] = total
-
-    versions = conn.execute(
-        "SELECT id, source_path, output_path, language, provider, status, detail, created_at"
-        " FROM translations ORDER BY id DESC LIMIT 2000"
-    ).fetchall()
-
-    answer = {
-        "paused": setting(conn, "paused", "0") == "1",
-        "translations": [dict(row) for row in versions],
-        "translate": {
-            "ready": translate.ready(),
-            "provider": translate.PROVIDER,
-            "targets": translate.TARGETS,
-            "waiting": waiting.qsize(),
-        },
-        "engine": json.loads(setting(conn, "engine", "{}")),
-        "count_embedded": setting(conn, "count_embedded", "0") == "1",
-        "films": films(conn, setting(conn, "count_embedded", "0") == "1"),
-        "interval": int(setting(conn, "scan_interval", config["interval"])),
-        "excluded": json.loads(setting(conn, "excluded", "[]")),
-        "folders": folders(),
-        "roots": config["roots"],
-        "counts": counts,
-        "queued": config["jobs"].qsize(),
-        "jobs": [dict(row) for row in rows],
-    }
-    conn.close()
-    return answer
+    try:
+        answer = summary(conn)
+        rows = conn.execute(
+            "SELECT id, video_path, srt_path, offset_ms, confidence, status, attempts,"
+            " backup_path, created_at FROM sync_jobs ORDER BY id DESC LIMIT 2000"
+        ).fetchall()
+        versions = conn.execute(
+            "SELECT id, source_path, output_path, language, provider, status, detail, created_at"
+            " FROM translations ORDER BY id DESC LIMIT 2000"
+        ).fetchall()
+        answer["jobs"] = [dict(row) for row in rows]
+        answer["translations"] = [dict(row) for row in versions]
+        answer["folders"] = folders()
+        return answer
+    finally:
+        conn.close()
 
 
 def undo(conn, ids):
@@ -341,35 +561,29 @@ def convert(conn, ids, want, drop):
 
 
 def films(conn, count_embedded):
-    videos = {}
-    for row in conn.execute("SELECT video_path, status FROM sync_jobs"):
-        if row["video_path"] not in videos:
-            videos[row["video_path"]] = []
-        videos[row["video_path"]].append(row["status"])
-
-    tracks = {}
-    for row in conn.execute("SELECT video_path, tracks FROM video_tracks"):
-        tracks[row["video_path"]] = row["tracks"]
-
-    full = 0
-    part = 0
-    none = 0
-    for video in videos:
-        wanted = len(videos[video])
-        if count_embedded:
-            wanted = wanted + tracks.get(video, 0)
-        ok = 0
-        for status in videos[video]:
-            if status == "done":
-                ok = ok + 1
-        if ok == 0:
-            none = none + 1
-        elif ok >= wanted:
-            full = full + 1
-        else:
-            part = part + 1
-
-    return {"total": len(videos), "full": full, "part": part, "none": none}
+    row = conn.execute(
+        "SELECT"
+        " COUNT(*) AS total,"
+        " COALESCE(SUM(CASE WHEN ok = 0 THEN 1 ELSE 0 END), 0) AS none,"
+        " COALESCE(SUM(CASE WHEN ok > 0 AND ok >= wanted THEN 1 ELSE 0 END), 0) AS full,"
+        " COALESCE(SUM(CASE WHEN ok > 0 AND ok < wanted THEN 1 ELSE 0 END), 0) AS part"
+        " FROM ("
+        "  SELECT"
+        "   j.video_path,"
+        "   SUM(CASE WHEN j.status = 'done' THEN 1 ELSE 0 END) AS ok,"
+        "   COUNT(*) + CASE WHEN ? THEN COALESCE(t.tracks, 0) ELSE 0 END AS wanted"
+        "  FROM sync_jobs j"
+        "  LEFT JOIN video_tracks t ON t.video_path = j.video_path"
+        "  GROUP BY j.video_path"
+        " )",
+        (1 if count_embedded else 0,),
+    ).fetchone()
+    return {
+        "total": row["total"],
+        "full": row["full"],
+        "part": row["part"],
+        "none": row["none"],
+    }
 
 
 def queue_translations(conn, ids, language):
@@ -452,13 +666,15 @@ def act(path, body):
         elif path == "/api/translate":
             queue_translations(conn, wanted_ids(body), (body.get("language") or "").strip())
         elif path == "/api/scan":
+            with _folders_lock:
+                _folders_cache["at"] = 0.0
             for root in config["roots"]:
                 config["jobs"].put(root)
         else:
             return None
+        return summary(conn)
     finally:
         conn.close()
-    return state()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -476,16 +692,31 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        if self.path.split("?")[0] == "/api/state":
+        parsed = urllib.parse.urlsplit(self.path)
+        path = parsed.path
+        query = urllib.parse.parse_qs(parsed.query)
+        if path == "/api/summary":
+            self.reply(summary())
+            return
+        if path == "/api/jobs":
+            self.reply(jobs_page(query))
+            return
+        if path == "/api/translations":
+            self.reply(translations_page(query))
+            return
+        if path == "/api/folders":
+            self.reply(folders_page(query))
+            return
+        if path == "/api/state":
             self.reply(state())
             return
-        if self.path.split("?")[0] == "/api/version":
+        if path == "/api/version":
             try:
                 self.reply(bazarr.version(config["lapse"]))
             except Exception as e:
                 self.reply({"error": "could not ask lapse for its version: " + str(e)}, 500)
             return
-        if self.path.split("?")[0] not in ("/", "/index.html"):
+        if path not in ("/", "/index.html"):
             self.reply({"error": "not found"}, 404)
             return
         with open(PAGE, "rb") as page:
@@ -526,6 +757,10 @@ class Handler(BaseHTTPRequestHandler):
 def start(port, jobs, roots, db_path, lapse, interval, halt, formats):
     config.update({"jobs": jobs, "roots": roots, "db_path": db_path, "lapse": lapse,
                    "interval": interval, "halt": halt, "formats": formats})
+    with _folders_lock:
+        _folders_cache["at"] = 0.0
+        _folders_cache["roots"] = None
+        _folders_cache["items"] = []
 
     server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
     server.daemon_threads = True

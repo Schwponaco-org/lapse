@@ -20,7 +20,7 @@ import urllib.request
 if os.environ.get("WEB", "1") != "1":
     sys.exit(0)
 
-url = "http://127.0.0.1:%s/api/state" % os.environ.get("WEB_PORT", "8080")
+url = "http://127.0.0.1:%s/api/summary" % os.environ.get("WEB_PORT", "8080")
 
 try:
     with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url, timeout=5) as answer:
