@@ -245,6 +245,19 @@ def init_db():
             conn.execute("ALTER TABLE sync_jobs ADD COLUMN %s %s" % (name, kind))
         except Exception:
             pass
+    # after the columns above, a database from 1.0 has no confidence before that
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS idx_sync_jobs_status
+        ON sync_jobs(status)
+    """)
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS idx_sync_jobs_created_at
+        ON sync_jobs(created_at DESC, id DESC)
+    """)
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS idx_sync_jobs_confidence
+        ON sync_jobs(confidence)
+    """)
     conn.execute("""
         CREATE TABLE IF NOT EXISTS settings (
             key TEXT PRIMARY KEY,

@@ -46,6 +46,9 @@ wait_for() {
     exit 1
 }
 
+echo "== a database from 1.0"
+docker run --rm -v "$SCRIPTS:/scripts:ro" --entrypoint python3 $IMAGE /scripts/check-upgrade.py
+
 docker volume create $MEDIA > /dev/null
 docker volume create $DATA > /dev/null
 

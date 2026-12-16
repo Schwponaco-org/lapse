@@ -57,6 +57,7 @@
   }
   .mark { font-size: 15px; font-weight: 700; letter-spacing: .18em; margin-right: auto; }
   .state { display: flex; align-items: center; gap: 7px; color: var(--dim); font-size: 12px; }
+  .state[hidden] { display: none; }
   header .state { color: #9aa0a6; }
 
   nav { display: flex; padding: 0 18px; background: var(--panel); border-bottom: 1px solid var(--line); }
@@ -138,6 +139,7 @@
   }
   thead th.sortable { cursor: pointer; user-select: none; }
   thead th.sortable:hover { color: var(--text); }
+  thead th.sortable .arrow { margin-left: 4px; font-size: 10px; opacity: .75; }
   tbody td { padding: 7px 10px; border-bottom: 1px solid var(--line-soft); vertical-align: top; font-size: 13px; }
   tbody tr:nth-child(even) { background: var(--line-soft); }
   tbody tr:last-child td { border-bottom: 0; }
@@ -152,6 +154,38 @@
   .weak { color: var(--dim); }
   .empty { padding: 34px 10px; text-align: center; color: var(--dim); }
   .scroll { overflow-x: auto; }
+  .pager {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+    padding: 10px 14px;
+    border-top: 1px solid var(--line-soft);
+    font-size: 13px;
+    color: var(--dim);
+  }
+  .pager .grow { flex: 1; }
+  .pager .pageinfo { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .folders-pager {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+    margin: 0 0 14px;
+    font-size: 13px;
+    color: var(--dim);
+  }
+  .folders-pager .grow { flex: 1; }
+  .folders-pager .pageinfo { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .linkbtn {
+    background: none;
+    border: 0;
+    padding: 0 2px;
+    color: var(--accent);
+    font-size: 12px;
+    text-decoration: underline;
+  }
+  .linkbtn:hover:not(:disabled) { border-color: transparent; opacity: .8; }
 
   .folders { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 4px; margin-bottom: 16px; }
   .folders label { display: flex; gap: 9px; align-items: center; padding: 5px 7px; border-radius: 6px; }
@@ -227,6 +261,10 @@ matchMedia("(prefers-color-scheme: dark)").onchange = paintTheme;
           <input type="text" id="language" placeholder="da" style="width: 70px">
           <button id="translate">Translate selected</button>
           <span class="grow"></span>
+          <span class="state" id="selectedWrap" hidden>
+            <span id="selectedCount"></span>
+            <button type="button" class="linkbtn" id="clearSelected">Clear</button>
+          </span>
           <span class="state" id="shown"></span>
         </div>
       </div>
@@ -246,6 +284,22 @@ matchMedia("(prefers-color-scheme: dark)").onchange = paintTheme;
           <tbody id="rows"></tbody>
         </table>
       </div>
+      <div class="pager">
+        <span class="state" id="jobsRange"></span>
+        <span class="grow"></span>
+        <label class="inline" for="pageSize">Per page</label>
+        <select id="pageSize">
+          <option value="50">50</option>
+          <option value="100" selected>100</option>
+          <option value="250">250</option>
+          <option value="500">500</option>
+        </select>
+        <button id="jobsFirst" title="First page">&laquo;</button>
+        <button id="jobsPrev">Prev</button>
+        <span class="pageinfo" id="jobsPageInfo"></span>
+        <button id="jobsNext">Next</button>
+        <button id="jobsLast" title="Last page">&raquo;</button>
+      </div>
     </div>
   </div>
 
@@ -254,6 +308,10 @@ matchMedia("(prefers-color-scheme: dark)").onchange = paintTheme;
       <h2>Provider</h2>
       <div class="body">
         <p class="hint" id="provider"></p>
+        <div class="bar">
+          <input type="text" id="transSearch" class="grow" placeholder="Search translations">
+          <span class="state" id="transShown"></span>
+        </div>
       </div>
       <div class="scroll">
         <table>
@@ -267,6 +325,15 @@ matchMedia("(prefers-color-scheme: dark)").onchange = paintTheme;
           </thead>
           <tbody id="versions"></tbody>
         </table>
+      </div>
+      <div class="pager">
+        <span class="state" id="transRange"></span>
+        <span class="grow"></span>
+        <button id="transFirst" title="First page">&laquo;</button>
+        <button id="transPrev">Prev</button>
+        <span class="pageinfo" id="transPageInfo"></span>
+        <button id="transNext">Next</button>
+        <button id="transLast" title="Last page">&raquo;</button>
       </div>
     </div>
   </div>
@@ -354,7 +421,22 @@ matchMedia("(prefers-color-scheme: dark)").onchange = paintTheme;
       <h2>Folders</h2>
       <div class="body">
         <p class="hint">Everything you mounted, one level down. Untick a folder and the scanner walks past it. Deeper paths can be typed in below.</p>
+        <div class="bar row" style="margin-bottom: 12px">
+          <input type="text" id="folderSearch" class="grow" placeholder="Filter folders">
+          <label class="inline"><input type="checkbox" id="folderExcludedOnly"> Excluded only (<span id="excludedCount">0</span>)</label>
+          <button id="refreshFolders">Refresh</button>
+          <span class="state" id="foldersShown"></span>
+        </div>
         <div class="folders" id="folders"></div>
+        <div class="folders-pager">
+          <span class="state" id="foldersRange"></span>
+          <span class="grow"></span>
+          <button id="foldersFirst" title="First page">&laquo;</button>
+          <button id="foldersPrev">Prev</button>
+          <span class="pageinfo" id="foldersPageInfo"></span>
+          <button id="foldersNext">Next</button>
+          <button id="foldersLast" title="Last page">&raquo;</button>
+        </div>
         <div class="bar">
           <input type="text" id="customPath" class="grow" placeholder="/media/tv/Some Show/Season 3">
           <button id="addPath">Skip this one too</button>
@@ -437,14 +519,44 @@ const $ = id => document.getElementById(id);
 const LABELS = { done: "Synced", lowconf: "Unsure", failed: "Failed", undone: "Put back" };
 const SWITCHES = ["force", "strict", "no_sidecar", "no_embedded", "no_cache", "full_scan", "dry_run"];
 const NUMBERS = ["penalty", "confidence", "audio_track", "sub_track", "fps", "snap", "min_shift"];
+const PAGE_SIZES = [50, 100, 250, 500];
+const FOLDER_PAGE_SIZE = 100;
+const TRANS_PAGE_SIZE = 100;
 
 let data = null;
 let excluded = [];
 let chosen = [];
 let cues = [];
-let editing = false;
+let editingEngine = false;
+let editingFolders = false;
+let activeTab = "library";
+
 let filter = "";
 let sort = { key: "created_at", down: true };
+let jobPage = 1;
+let jobPerPage = Number(localStorage.getItem("pageSize")) || 100;
+if (!PAGE_SIZES.includes(jobPerPage)) jobPerPage = 100;
+$("pageSize").value = String(jobPerPage);
+
+let jobsData = { jobs: [], total: 0, filtered: 0, page: 1, per_page: jobPerPage, pages: 1 };
+let lastJobsRaw = "";
+let lastJobsRenderAt = 0;
+let jobsSeq = 0;
+const selected = new Set();
+
+let transPage = 1;
+let transData = { translations: [], total: 0, filtered: 0, page: 1, per_page: TRANS_PAGE_SIZE, pages: 1 };
+let lastTransRaw = "";
+let transSeq = 0;
+
+let folderPage = 1;
+let folderMaxPage = 1;
+let foldersData = { folders: [], total: 0, filtered: 0, page: 1, per_page: FOLDER_PAGE_SIZE, pages: 1, roots: [] };
+let foldersLoaded = false;
+let foldersSeq = 0;
+
+let pollTimer = null;
+let refreshing = false;
 
 function safe(text) {
   return String(text).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -452,6 +564,26 @@ function safe(text) {
 
 function basename(path) {
   return path.split("/").pop();
+}
+
+function fmt(n) {
+  return Number(n || 0).toLocaleString();
+}
+
+function rangeText(page, perPage, shownCount, filtered, total) {
+  if (!filtered) return total ? "0 of " + fmt(total) : "0";
+  const start = (page - 1) * perPage + 1;
+  const end = start + shownCount - 1;
+  const base = fmt(start) + "\u2013" + fmt(end) + " of " + fmt(filtered);
+  return filtered === total ? base : base + " (" + fmt(total) + " total)";
+}
+
+function debounce(fn, ms) {
+  let timer = null;
+  return (...args) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn(...args), ms);
+  };
 }
 
 function when(stamp) {
@@ -478,11 +610,19 @@ async function ask(path, body) {
   return got;
 }
 
-async function send(path, body) {
+async function send(path, body, opts = {}) {
   const got = await ask(path, body);
   if (!got) return;
-  editing = false;
-  render(got);
+  if (opts.savedEngine) editingEngine = false;
+  if (opts.savedFolders) editingFolders = false;
+  if (opts.clearSelection) selected.clear();
+  renderSummary(got);
+  if (activeTab === "library") await loadJobs(true);
+  else if (activeTab === "translations") await loadTranslations(true);
+  else if (activeTab === "settings") {
+    if (path === "/api/scan") await loadFolders(true);
+    else drawFolders();
+  }
 }
 
 function clock(ms) {
@@ -493,39 +633,30 @@ function clock(ms) {
     + "," + String(ms % 1000).padStart(3, "0");
 }
 
-async function refresh() {
-  try {
-    const answer = await fetch("/api/state");
-    render(await answer.json());
-    document.title = "lapse";
-  } catch (e) {
-    document.title = "lapse (no connection)";
-  }
-}
-
 function picked() {
-  return [...document.querySelectorAll("#rows input:checked")].map(box => Number(box.value));
+  return [...selected];
 }
 
-function visible() {
-  const words = $("search").value.trim().toLowerCase();
-  const below = $("below").value === "" ? null : Number($("below").value);
+function syncSelectionUI() {
+  const ids = jobsData.jobs.map(job => job.id);
+  const checkedOnPage = ids.filter(id => selected.has(id)).length;
+  $("all").checked = ids.length > 0 && checkedOnPage === ids.length;
+  $("all").indeterminate = checkedOnPage > 0 && checkedOnPage < ids.length;
+  $("selectedWrap").hidden = selected.size === 0;
+  if (selected.size > 0) $("selectedCount").textContent = fmt(selected.size) + " selected";
+}
 
-  let rows = data.jobs.filter(job => {
-    if (filter && job.status !== filter) return false;
-    if (words && !(job.srt_path + " " + job.video_path).toLowerCase().includes(words)) return false;
-    if (below !== null && !(job.confidence !== null && job.confidence < below)) return false;
-    return true;
+function drawSortHeaders() {
+  document.querySelectorAll("thead th.sortable").forEach(head => {
+    const existing = head.querySelector(".arrow");
+    if (existing) existing.remove();
+    if (head.dataset.sort === sort.key) {
+      const arrow = document.createElement("span");
+      arrow.className = "arrow";
+      arrow.textContent = sort.down ? "\u25bc" : "\u25b2";
+      head.appendChild(arrow);
+    }
   });
-
-  rows.sort((a, b) => {
-    const one = a[sort.key], two = b[sort.key];
-    if (one === two) return 0;
-    if (one === null) return 1;
-    if (two === null) return -1;
-    return (one > two ? 1 : -1) * (sort.down ? -1 : 1);
-  });
-  return rows;
 }
 
 function drawTiles() {
@@ -536,36 +667,34 @@ function drawTiles() {
 
   $("tiles").innerHTML = tiles.map(([key, label, count]) =>
     `<button class="tile ${filter === key ? "on" : ""}" data-filter="${key}">
-       <b>${count}</b><span>${label}</span>
+       <b>${fmt(count)}</b><span>${label}</span>
      </button>`).join("");
 }
 
-function drawFolders() {
-  const known = data.folders.concat(excluded.filter(path => !data.folders.includes(path)));
-  $("folders").innerHTML = known.map(path => {
-    const root = data.roots.includes(path);
-    const on = !excluded.some(prefix => path === prefix || path.startsWith(prefix + "/"));
-    return `<label class="${root ? "root" : ""}">
-      <input type="checkbox" data-path="${safe(path)}" ${on ? "checked" : ""}>
-      <span title="${safe(path)}">${safe(root ? path : basename(path))}</span>
-    </label>`;
-  }).join("");
-}
-
 function drawRows() {
-  const rows = visible();
-  const ticked = new Set(picked());
-  $("shown").textContent = rows.length + " of " + data.jobs.length;
-  $("all").checked = false;
+  const rows = jobsData.jobs;
+  $("shown").textContent = jobsData.filtered === jobsData.total
+    ? fmt(jobsData.total) + " subtitles"
+    : fmt(jobsData.filtered) + " of " + fmt(jobsData.total);
+
+  $("jobsRange").textContent = rangeText(
+    jobsData.page, jobsData.per_page, rows.length, jobsData.filtered, jobsData.total
+  );
+  $("jobsPageInfo").textContent = "Page " + fmt(jobsData.page) + " / " + fmt(jobsData.pages);
+  $("jobsFirst").disabled = jobsData.page <= 1;
+  $("jobsPrev").disabled = jobsData.page <= 1;
+  $("jobsNext").disabled = jobsData.page >= jobsData.pages;
+  $("jobsLast").disabled = jobsData.page >= jobsData.pages;
 
   if (!rows.length) {
     $("rows").innerHTML = `<tr><td colspan="7" class="empty">Nothing matches</td></tr>`;
+    syncSelectionUI();
     return;
   }
 
   $("rows").innerHTML = rows.map(job => `
     <tr>
-      <td><input type="checkbox" value="${job.id}" ${ticked.has(job.id) ? "checked" : ""}></td>
+      <td><input type="checkbox" value="${job.id}" ${selected.has(job.id) ? "checked" : ""}></td>
       <td>
         <div class="file">${safe(basename(job.srt_path))}</div>
         <div class="path">${safe(job.srt_path)}</div>
@@ -576,9 +705,39 @@ function drawRows() {
       <td class="drop weak">${when(job.created_at)}</td>
       <td><span class="tag ${job.status}">${LABELS[job.status] || job.status}</span></td>
     </tr>`).join("");
+  syncSelectionUI();
 }
 
-function drawTranslations() {
+async function loadJobs(force = false) {
+  const seq = ++jobsSeq;
+  const qs = new URLSearchParams({
+    page: String(jobPage),
+    per_page: String(jobPerPage),
+    sort: sort.key,
+    order: sort.down ? "desc" : "asc"
+  });
+  if (filter) qs.set("status", filter);
+  const search = $("search").value.trim();
+  if (search) qs.set("search", search);
+  const below = $("below").value.trim();
+  if (below !== "") qs.set("below", below);
+
+  const answer = await fetch("/api/jobs?" + qs.toString());
+  if (!answer.ok) throw new Error(answer.status);
+  const raw = await answer.text();
+  if (seq !== jobsSeq) return;
+
+  const staleClock = Date.now() - lastJobsRenderAt >= 60000;
+  if (!force && raw === lastJobsRaw && !staleClock) return;
+
+  jobsData = JSON.parse(raw);
+  jobPage = jobsData.page;
+  lastJobsRaw = raw;
+  lastJobsRenderAt = Date.now();
+  drawRows();
+}
+
+function drawTranslateHeader() {
   const how = data.translate;
   $("provider").textContent = how.ready
     ? "Translating through " + how.provider
@@ -588,8 +747,22 @@ function drawTranslations() {
 
   $("translate").disabled = !how.ready;
   if (!$("language").value && how.targets.length) $("language").placeholder = how.targets[0];
+}
 
-  const rows = data.translations;
+function drawTranslations() {
+  const rows = transData.translations;
+  $("transShown").textContent = transData.filtered === transData.total
+    ? fmt(transData.total) + " translations"
+    : fmt(transData.filtered) + " of " + fmt(transData.total);
+  $("transRange").textContent = rangeText(
+    transData.page, transData.per_page, rows.length, transData.filtered, transData.total
+  );
+  $("transPageInfo").textContent = "Page " + fmt(transData.page) + " / " + fmt(transData.pages);
+  $("transFirst").disabled = transData.page <= 1;
+  $("transPrev").disabled = transData.page <= 1;
+  $("transNext").disabled = transData.page >= transData.pages;
+  $("transLast").disabled = transData.page >= transData.pages;
+
   $("versions").innerHTML = rows.length ? rows.map(one => `
     <tr>
       <td>
@@ -602,7 +775,106 @@ function drawTranslations() {
         <span class="tag ${one.status === "done" ? "done" : one.status === "failed" ? "failed" : "lowconf"}">${safe(one.status)}</span>
         ${one.detail ? `<div class="path">${safe(one.detail)}</div>` : ""}
       </td>
-    </tr>`).join("") : `<tr><td colspan="4" class="empty">Nothing translated yet</td></tr>`;
+    </tr>`).join("") : `<tr><td colspan="4" class="empty">${transData.total ? "Nothing matches" : "Nothing translated yet"}</td></tr>`;
+}
+
+async function loadTranslations(force = false) {
+  const seq = ++transSeq;
+  const qs = new URLSearchParams({
+    page: String(transPage),
+    per_page: String(TRANS_PAGE_SIZE)
+  });
+  const search = $("transSearch").value.trim();
+  if (search) qs.set("search", search);
+
+  const answer = await fetch("/api/translations?" + qs.toString());
+  if (!answer.ok) throw new Error(answer.status);
+  const raw = await answer.text();
+  if (seq !== transSeq) return;
+  if (!force && raw === lastTransRaw) return;
+
+  transData = JSON.parse(raw);
+  transPage = transData.page;
+  lastTransRaw = raw;
+  drawTranslations();
+}
+
+function drawFolders() {
+  $("excludedCount").textContent = fmt(excluded.length);
+  const roots = new Set((data && data.roots) || foldersData.roots || []);
+  const excludedOnly = $("folderExcludedOnly").checked;
+  let items, page, pages, perPage, filtered, total;
+
+  if (excludedOnly) {
+    const needle = $("folderSearch").value.trim().toLowerCase();
+    const sortedExcluded = excluded.slice().sort();
+    const matched = needle ? sortedExcluded.filter(p => p.toLowerCase().includes(needle)) : sortedExcluded;
+    total = sortedExcluded.length;
+    filtered = matched.length;
+    perPage = FOLDER_PAGE_SIZE;
+    pages = Math.max(1, Math.ceil(filtered / perPage));
+    if (folderPage > pages) folderPage = pages;
+    page = folderPage;
+    items = matched.slice((page - 1) * perPage, page * perPage);
+  } else {
+    items = foldersData.folders;
+    page = foldersData.page;
+    pages = foldersData.pages;
+    perPage = foldersData.per_page;
+    filtered = foldersData.filtered;
+    total = foldersData.total;
+  }
+
+  folderMaxPage = pages;
+  $("foldersShown").textContent = filtered === total
+    ? fmt(total) + " folders"
+    : fmt(filtered) + " of " + fmt(total);
+  $("foldersRange").textContent = rangeText(page, perPage, items.length, filtered, total);
+  $("foldersPageInfo").textContent = "Page " + fmt(page) + " / " + fmt(pages);
+  $("foldersFirst").disabled = page <= 1;
+  $("foldersPrev").disabled = page <= 1;
+  $("foldersNext").disabled = page >= pages;
+  $("foldersLast").disabled = page >= pages;
+
+  if (!items.length) {
+    $("folders").innerHTML = `<div class="weak">${excludedOnly ? "No excluded folders" : (foldersLoaded ? "No matching folders" : "Loading folders...")}</div>`;
+    return;
+  }
+
+  $("folders").innerHTML = items.map(path => {
+    const root = roots.has(path);
+    const on = !excluded.some(prefix => path === prefix || path.startsWith(prefix + "/"));
+    const label = root || excludedOnly ? path : basename(path);
+    return `<label class="${root ? "root" : ""}">
+      <input type="checkbox" data-path="${safe(path)}" ${on ? "checked" : ""}>
+      <span title="${safe(path)}">${safe(label)}</span>
+    </label>`;
+  }).join("");
+}
+
+async function loadFolders(refresh = false) {
+  if ($("folderExcludedOnly").checked && !refresh) {
+    drawFolders();
+    return;
+  }
+  const seq = ++foldersSeq;
+  const qs = new URLSearchParams({
+    page: String(folderPage),
+    per_page: String(FOLDER_PAGE_SIZE)
+  });
+  const search = $("folderSearch").value.trim();
+  if (search) qs.set("search", search);
+  if (refresh) qs.set("refresh", "1");
+
+  const answer = await fetch("/api/folders?" + qs.toString());
+  if (!answer.ok) throw new Error(answer.status);
+  const got = await answer.json();
+  if (seq !== foldersSeq) return;
+
+  foldersData = got;
+  folderPage = got.page;
+  foldersLoaded = true;
+  drawFolders();
 }
 
 function showSuffix() {
@@ -611,7 +883,7 @@ function showSuffix() {
 
 function drawEngine() {
   const engine = data.engine;
-  if (editing || !engine.mode) return;
+  if (editingEngine || !engine.mode) return;
 
   $("mode").value = engine.mode;
   $("suffix").value = engine.suffix || "";
@@ -625,30 +897,72 @@ function drawEngine() {
   showSuffix();
 }
 
-function render(fresh) {
+function drawFilms() {
+  const f = data.films;
+  let text = fmt(f.total) + " films, " + fmt(f.full) + " fully synced";
+  if (f.part > 0) text = text + ", " + fmt(f.part) + " partly";
+  if (f.none > 0) text = text + ", " + fmt(f.none) + " not touched";
+  $("filmline").textContent = text;
+  if (document.activeElement !== $("countEmbedded")) $("countEmbedded").checked = data.count_embedded;
+}
+
+function renderSummary(fresh) {
   data = fresh;
-  if (!editing) excluded = fresh.excluded.slice();
+  if (!editingFolders) {
+    excluded = fresh.excluded.slice();
+    $("excludedCount").textContent = fmt(excluded.length);
+  }
 
   $("pause").textContent = fresh.paused ? "Resume" : "Pause";
-  $("queued").textContent = fresh.queued ? fresh.queued + " folders queued" : "";
+  $("queued").textContent = fresh.queued ? fmt(fresh.queued) + " folders queued" : "";
   if (document.activeElement !== $("interval")) $("interval").value = fresh.interval;
 
   drawTiles();
   drawFilms();
-  drawFolders();
-  drawRows();
-  drawTranslations();
+  drawTranslateHeader();
   drawEngine();
 }
 
-function drawFilms() {
-  const f = data.films;
-  let text = f.total + " films, " + f.full + " fully synced";
-  if (f.part > 0) text = text + ", " + f.part + " partly";
-  if (f.none > 0) text = text + ", " + f.none + " not touched";
-  $("filmline").textContent = text;
-  if (document.activeElement !== $("countEmbedded")) $("countEmbedded").checked = data.count_embedded;
+async function refresh(force = false) {
+  try {
+    const tasks = [
+      fetch("/api/summary").then(r => {
+        if (!r.ok) throw new Error(r.status);
+        return r.json();
+      }).then(renderSummary)
+    ];
+    if (activeTab === "library") tasks.push(loadJobs(force));
+    else if (activeTab === "translations") tasks.push(loadTranslations(force));
+    else if (activeTab === "settings" && !foldersLoaded) tasks.push(loadFolders(false));
+
+    await Promise.all(tasks);
+    document.title = "lapse";
+  } catch (e) {
+    document.title = "lapse (no connection)";
+  }
 }
+
+function schedulePoll() {
+  clearTimeout(pollTimer);
+  if (document.hidden) return;
+  pollTimer = setTimeout(poll, 5000);
+}
+
+async function poll() {
+  if (refreshing || document.hidden) return;
+  refreshing = true;
+  try {
+    await refresh(false);
+  } finally {
+    refreshing = false;
+    schedulePoll();
+  }
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) poll();
+  else clearTimeout(pollTimer);
+});
 
 $("countEmbedded").onchange = () => send("/api/embedded", { on: $("countEmbedded").checked });
 
@@ -656,8 +970,17 @@ const TABS = ["library", "translations", "settings"];
 
 function showTab(wanted) {
   if (!TABS.includes(wanted)) wanted = "library";
+  activeTab = wanted;
   document.querySelectorAll("nav button").forEach(tab => tab.classList.toggle("on", tab.dataset.tab === wanted));
   TABS.forEach(id => $(id).hidden = id !== wanted);
+  if (data) {
+    if (wanted === "library") loadJobs(false);
+    else if (wanted === "translations") loadTranslations(false);
+    else if (wanted === "settings") {
+      if (!foldersLoaded) loadFolders(false);
+      else drawFolders();
+    }
+  }
 }
 
 document.querySelectorAll("nav button").forEach(tab => {
@@ -679,12 +1002,15 @@ $("theme").onclick = () => {
 };
 
 drawTheme();
+drawSortHeaders();
 
 document.querySelectorAll("thead th.sortable").forEach(head => {
   head.onclick = () => {
     const key = head.dataset.sort;
     sort = { key, down: sort.key === key ? !sort.down : true };
-    drawRows();
+    jobPage = 1;
+    drawSortHeaders();
+    loadJobs(true);
   };
 });
 
@@ -692,21 +1018,103 @@ $("tiles").onclick = e => {
   const tile = e.target.closest(".tile");
   if (!tile) return;
   filter = tile.dataset.filter;
+  clearSelection();
+  jobPage = 1;
   drawTiles();
-  drawRows();
+  loadJobs(true);
 };
 
-$("search").oninput = drawRows;
-$("below").oninput = drawRows;
-$("all").onchange = e => document.querySelectorAll("#rows input").forEach(box => box.checked = e.target.checked);
+// a ticked row the filter hides must not be part of the next undo or convert
+const onJobsFilter = debounce(() => {
+  clearSelection();
+  jobPage = 1;
+  loadJobs(true);
+}, 200);
 
-$("pause").onclick = () => send("/api/pause", { paused: !data.paused });
+$("search").oninput = onJobsFilter;
+$("below").oninput = onJobsFilter;
+
+$("pageSize").onchange = () => {
+  jobPerPage = Number($("pageSize").value) || 100;
+  localStorage.setItem("pageSize", String(jobPerPage));
+  jobPage = 1;
+  loadJobs(true);
+};
+
+$("jobsFirst").onclick = () => { jobPage = 1; loadJobs(true); };
+$("jobsPrev").onclick = () => { if (jobPage > 1) { jobPage--; loadJobs(true); } };
+$("jobsNext").onclick = () => { if (jobPage < jobsData.pages) { jobPage++; loadJobs(true); } };
+$("jobsLast").onclick = () => { jobPage = jobsData.pages; loadJobs(true); };
+
+$("rows").onchange = e => {
+  if (e.target.type !== "checkbox") return;
+  const id = Number(e.target.value);
+  if (e.target.checked) selected.add(id);
+  else selected.delete(id);
+  syncSelectionUI();
+};
+
+$("all").onchange = e => {
+  const on = e.target.checked;
+  jobsData.jobs.forEach(job => {
+    if (on) selected.add(job.id);
+    else selected.delete(job.id);
+  });
+  document.querySelectorAll("#rows input[type=checkbox]").forEach(box => box.checked = on);
+  syncSelectionUI();
+};
+
+function clearSelection() {
+  selected.clear();
+  document.querySelectorAll("#rows input[type=checkbox]").forEach(box => box.checked = false);
+  syncSelectionUI();
+}
+
+$("clearSelected").onclick = clearSelection;
+
+const onTransFilter = debounce(() => {
+  transPage = 1;
+  loadTranslations(true);
+}, 200);
+
+$("transSearch").oninput = onTransFilter;
+$("transFirst").onclick = () => { transPage = 1; loadTranslations(true); };
+$("transPrev").onclick = () => { if (transPage > 1) { transPage--; loadTranslations(true); } };
+$("transNext").onclick = () => { if (transPage < transData.pages) { transPage++; loadTranslations(true); } };
+$("transLast").onclick = () => { transPage = transData.pages; loadTranslations(true); };
+
+const onFolderFilter = debounce(() => {
+  folderPage = 1;
+  loadFolders(false);
+}, 200);
+
+$("folderSearch").oninput = onFolderFilter;
+$("folderExcludedOnly").onchange = () => {
+  folderPage = 1;
+  loadFolders(false);
+};
+$("refreshFolders").onclick = () => {
+  folderPage = 1;
+  loadFolders(true);
+};
+$("foldersFirst").onclick = () => { folderPage = 1; loadFolders(false); };
+$("foldersPrev").onclick = () => { if (folderPage > 1) { folderPage--; loadFolders(false); } };
+$("foldersNext").onclick = () => {
+  if (folderPage < folderMaxPage) { folderPage++; loadFolders(false); }
+};
+$("foldersLast").onclick = () => {
+  folderPage = folderMaxPage;
+  loadFolders(false);
+};
+
+$("pause").onclick = () => { if (data) send("/api/pause", { paused: !data.paused }); };
 $("scan").onclick = () => send("/api/scan");
 $("saveInterval").onclick = () => send("/api/interval", { seconds: Number($("interval").value) });
 
 $("folders").onchange = e => {
   const path = e.target.dataset.path;
-  editing = true;
+  if (!path) return;
+  editingFolders = true;
   excluded = excluded.filter(prefix => prefix !== path);
   if (!e.target.checked) excluded.push(path);
   drawFolders();
@@ -715,16 +1123,16 @@ $("folders").onchange = e => {
 $("addPath").onclick = () => {
   const path = $("customPath").value.trim();
   if (!path) return;
-  editing = true;
+  editingFolders = true;
   if (!excluded.includes(path)) excluded.push(path);
   $("customPath").value = "";
   drawFolders();
 };
 
-$("saveFolders").onclick = () => send("/api/excluded", { paths: excluded });
+$("saveFolders").onclick = () => send("/api/excluded", { paths: excluded }, { savedFolders: true });
 
-$("engine").oninput = () => editing = true;
-$("engine").onchange = () => { editing = true; showSuffix(); };
+$("engine").oninput = () => editingEngine = true;
+$("engine").onchange = () => { editingEngine = true; showSuffix(); };
 
 $("saveEngine").onclick = () => {
   const output = $("output").value;
@@ -740,7 +1148,7 @@ $("saveEngine").onclick = () => {
   SWITCHES.forEach(name => engine[name] = $(name).checked);
   engine.encoding = $("encoding").value;
   engine.whisper = $("whisper").value.trim();
-  send("/api/engine", { engine });
+  send("/api/engine", { engine }, { savedEngine: true });
 };
 
 function drawCues() {
@@ -790,7 +1198,7 @@ $("shiftGo").onclick = () => {
     ids: chosen,
     ms: Number($("shiftMs").value) || 0,
     output: $("shiftOutput").value
-  });
+  }, { clearSelection: true });
 };
 
 $("convert").onclick = () => {
@@ -804,7 +1212,7 @@ $("convertClose").onclick = () => $("convertBox").close();
 
 $("convertGo").onclick = () => {
   $("convertBox").close();
-  send("/api/convert", { ids: chosen, format: $("format").value, drop: $("drop").checked });
+  send("/api/convert", { ids: chosen, format: $("format").value, drop: $("drop").checked }, { clearSelection: true });
 };
 
 $("toReference").onclick = async () => {
@@ -837,34 +1245,33 @@ $("referenceGo").onclick = () => {
     reference: $("reference").value.trim(),
     everything: $("referenceAll").checked,
     output: $("referenceOutput").value
-  });
+  }, { clearSelection: true });
 };
 
 $("undo").onclick = () => {
   const ids = picked();
   if (ids.length && confirm("Put the original subtitle back for " + ids.length + " file(s)?"))
-    send("/api/undo", { ids });
+    send("/api/undo", { ids }, { clearSelection: true });
 };
 
 $("resync").onclick = () => {
   const ids = picked();
-  if (ids.length) send("/api/resync", { ids });
+  if (ids.length) send("/api/resync", { ids }, { clearSelection: true });
 };
 
 $("translate").onclick = () => {
   const ids = picked();
-  const language = ($("language").value || data.translate.targets[0] || "").trim();
+  const language = ($("language").value || (data && data.translate.targets[0]) || "").trim();
   if (!language) return alert("Say which language to translate into");
-  if (ids.length) send("/api/translate", { ids, language });
+  if (ids.length) send("/api/translate", { ids, language }, { clearSelection: true });
 };
 
 $("resyncAll").onclick = () => {
   if (confirm("Forget every result and sync the whole library again?"))
-    send("/api/resync", { ids: [] });
+    send("/api/resync", { ids: [] }, { clearSelection: true });
 };
 
-refresh();
-setInterval(refresh, 5000);
+poll();
 </script>
 </body>
 </html>
