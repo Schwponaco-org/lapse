@@ -359,8 +359,10 @@ def episode_tag(name):
     return None
 
 
-def years(tokens):
-    return {token for token in tokens if re.fullmatch(r"(19|20)\d\d", token)}
+# Two years a year apart are often one film, released twice
+def other_year(tokens, vtokens):
+    ours, theirs = ({int(token) for token in side if re.fullmatch(r"(19|20)\d\d", token)} for side in (tokens, vtokens))
+    return bool(ours and theirs) and all(abs(a - b) > 1 for a in ours for b in theirs)
 
 
 def match_video(sbase, videos):
@@ -388,7 +390,7 @@ def match_video(sbase, videos):
         if not vtokens:
             continue
         # Part One of 2021 is not Part Two of 2024, however many words they share
-        if not (stag and vtag) and years(tokens) and years(vtokens) and not years(tokens) & years(vtokens):
+        if not (stag and vtag) and other_year(tokens, vtokens):
             continue
         shared = len(vtokens & tokens)
         score = (shared / len(vtokens), shared)

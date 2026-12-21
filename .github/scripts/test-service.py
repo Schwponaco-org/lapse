@@ -11,6 +11,7 @@
 # GNU General Public License for more details.
 #
 # You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
 #
 # The parts of the docker service that need neither a container nor the engine.
 
@@ -71,6 +72,7 @@ pairs("Show.S01E05.en", ["Show.S01E01-10.Things", "Show.S01E02"], None)
 pairs("Dune.Part.Two.2024.en", ["Dune.Part.One.2021", "Other.Film.2020"], None)
 pairs("Dune.Part.Two.2024.en", ["Dune.Part.One.2021", "Dune.Part.Two.2024"], "Dune.Part.Two.2024")
 pairs("Dune.Part.Two.2024.en", ["Dune.Part.One.2021"], "Dune.Part.One.2021")
+pairs("The.Big.Film.2020.en", ["The.Big.Film.2019", "Heat.1995"], "The.Big.Film.2019")
 pairs("2001.A.Space.Odyssey.en", ["2001 A Space Odyssey (1968)", "Heat (1995)"], "2001 A Space Odyssey (1968)")
 
 work = tempfile.mkdtemp()
@@ -156,15 +158,31 @@ if hasattr(signal, "raise_signal"):
         time.sleep(0.1)
     check(free == [True], "a signal can stop the engine while the lock is held")
 
-print("== a length that is not one")
+print("== drawings")
+event = "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,"
+check(translate.pull_lines([event + "{\\an7\\p1}m 0 0 l 9 9", event + "{\\pos(1,2)}hi"], True) == [(1, "{\\pos(1,2)}hi")],
+      "a drawing is not sent off as text")
+
+print("== a length that is not one, and a form from another site")
 main.web.config.update(db_path=main.DB_PATH, roots=[work])
 server = main.web.ThreadingHTTPServer(("127.0.0.1", 0), main.web.Handler)
 threading.Thread(target=server.serve_forever, daemon=True).start()
-for length in ("-1", "abc"):
+
+
+def answer_to(headers, body=b""):
     client = socket.create_connection(server.server_address, timeout=5)
-    client.sendall(("POST /api/scan HTTP/1.1\r\nHost: x\r\nContent-Length: %s\r\n\r\n" % length).encode())
-    check(client.recv(100).startswith(b"HTTP/1.1 400"), "400 for Content-Length " + length)
+    client.sendall(("POST /api/nothing HTTP/1.1\r\nHost: x\r\nConnection: close\r\n%s\r\n\r\n" % headers).encode() + body)
+    with client.makefile("rb") as answer:
+        code = int(answer.read().split()[1])
     client.close()
+    return code
+
+
+for length in ("-1", "abc"):
+    check(answer_to("Content-Length: " + length) == 400, "400 for Content-Length " + length)
+for kind, wanted in (("Origin: http://evil\r\nContent-Type: text/plain\r\n", 403),
+                     ("Origin: http://evil\r\nContent-Type: application/json\r\n", 404), ("", 404)):
+    check(answer_to(kind + "Content-Length: 2", b"{}") == wanted, "%d for %r" % (wanted, kind))
 server.shutdown()
 
 conn.close()

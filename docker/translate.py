@@ -34,6 +34,7 @@ READABLE = {".srt", ".vtt", ".ass", ".ssa"}
 TIMING = re.compile(r"^\s*(\d{1,3}:)?\d{1,2}:\d{2}[.,]\d{1,3}\s*-->")
 COUNTER = re.compile(r"^\s*\d+\s*$")
 DIALOGUE = re.compile(r"^(Dialogue\s*:(?:[^,]*,){9})(.*)$")
+DRAWING = re.compile(r"\{[^}]*\\p[1-9]")
 LEADING = re.compile(r"^(?:\{[^}]*\})+")
 
 # the scan and the web queue would otherwise write the same .part at once
@@ -62,7 +63,7 @@ def pull_lines(lines, dialogue_only):
 
         if dialogue_only:
             match = DIALOGUE.match(stripped)
-            if match and match.group(2).strip():
+            if match and match.group(2).strip() and not DRAWING.search(match.group(2)):
                 wanted.append((number, match.group(2)))
             continue
 
