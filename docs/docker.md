@@ -163,7 +163,7 @@ If you already use [Lingarr](https://github.com/lingarr-translate/lingarr) or so
 
 Subtitles are paired with videos by file name, inside the same folder. If the subtitles sit in a folder of their own, like the `Subs` folder many releases have, the folder above is checked too.
 
-Language and tag words such as `en`, `danish`, `forced` and `sdh` are ignored when names are compared, so one video can have several subtitles. Episode numbers have to match, so `S01E01` never gets the subtitle for `S01E02`. When a folder has only one video, every subtitle in it belongs to that video.
+Language and tag words such as `en`, `danish`, `forced` and `sdh` are ignored when names are compared, so one video can have several subtitles. Episode numbers have to match, so `S01E01` never gets the subtitle for `S01E02`. A video that holds two episodes, such as `S01E01E02`, `S01E01-E02` or `S01E01-02`, takes the subtitle for either one unless that episode also has a video of its own. Fansub names without a season, such as `My Show - 03`, have to agree on the number too. Two names with different years are not paired on the words they share. When a folder has only one video, every subtitle in it belongs to that video.
 
 A new file is left alone until it stops changing, so a download that is still being written is not touched. Full rescans catch anything the file events missed, which is what `SCAN_INTERVAL` and `POLLING` are for on network storage.
 
