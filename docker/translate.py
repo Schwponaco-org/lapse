@@ -17,6 +17,7 @@ import json
 import os
 import re
 import subs
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -34,6 +35,9 @@ TIMING = re.compile(r"^\s*(\d{1,3}:)?\d{1,2}:\d{2}[.,]\d{1,3}\s*-->")
 COUNTER = re.compile(r"^\s*\d+\s*$")
 DIALOGUE = re.compile(r"^(Dialogue\s*:(?:[^,]*,){9})(.*)$")
 LEADING = re.compile(r"^(?:\{[^}]*\})+")
+
+# the scan and the web queue would otherwise write the same .part at once
+lock = threading.Lock()
 
 
 def ready():
@@ -176,6 +180,11 @@ def ours(conn, path):
 
 
 def work(conn, path, language):
+    with lock:
+        return work_locked(conn, path, language)
+
+
+def work_locked(conn, path, language):
     output = named(path, language)
     source = made_from(conn, output)
     if source and os.path.exists(output):
@@ -212,7 +221,9 @@ def run(path, output, language):
         raise RuntimeError("Found no text to translate")
 
     got = translate([text for _, text in wanted], language)
-    got = [keep_markup(original, new) for (_, original), new in zip(wanted, got)]
+    # a line break or an empty answer would cut a cue in two
+    got = [keep_markup(original, " ".join(part.strip() for part in new.splitlines() if part.strip()) or original)
+           for (_, original), new in zip(wanted, got)]
 
     temporary = output + ".part"
     with open(temporary, "w", encoding="utf-8") as file:

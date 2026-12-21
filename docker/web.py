@@ -727,10 +727,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply({"error": str(e)}, e.code)
             return
 
-        length = int(self.headers.get("Content-Length") or 0)
         try:
+            length = int(self.headers.get("Content-Length") or 0)
+            if length < 0:
+                raise ValueError    # reading -1 waits until the caller hangs up
             body = json.loads(self.rfile.read(length) or b"{}")
         except ValueError:
+            self.close_connection = True
             self.reply({"error": "that was not json"}, 400)
             return
 
