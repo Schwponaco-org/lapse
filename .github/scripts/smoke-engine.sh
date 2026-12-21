@@ -19,6 +19,7 @@
 set -e
 
 LAPSE=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+HERE=$(cd "$(dirname "$0")" && pwd)
 SHIFT=4200
 WORK=$(mktemp -d)
 cd "$WORK"
@@ -518,6 +519,97 @@ case "$(uname -s)" in
         fi
         ;;
 esac
+
+echo "== sound effects in a reference subtitle do not count either"
+{
+    cat reference.srt
+    for i in $(seq 0 39); do
+        start=$((9000 + i * 7000))
+        printf "%d\n%s --> %s\n[door slams]\n\n" $((i + 41)) "$(timestamp $start)" "$(timestamp $((start + 1000)))"
+    done
+} > noisy.srt
+run noisy.srt pristine.srt --dry-run
+if ! echo "$output" | grep -q "against 40 stretches"; then
+    fail "the [door slams] in the reference were lined up against"
+fi
+
+echo "== a batch job that works without saying anything is not an error"
+cp pristine.srt undone.srt.bak
+cp reference.srt undone.srt
+output=$(printf '%s\n' '--undo undone.srt' '--undo undone.srt' | "$LAPSE" --batch 2> /dev/null | tr -d '\r')
+if [ "$output" != '{"error":false}
+{"error":true}' ]; then
+    fail "expected an --undo that worked and then one with no backup left"
+fi
+
+# videos need ffmpeg to build and something to speak, not every box has both
+line="The quick brown fox jumps over the lazy dog near the river bank."
+if command -v ffmpeg > /dev/null && command -v espeak-ng > /dev/null; then
+    espeak-ng -w said.wav -s 150 "$line"
+elif command -v ffmpeg > /dev/null && command -v say > /dev/null; then
+    say -o said.aiff "$line"
+    ffmpeg -v error -y -i said.aiff said.wav
+fi
+if [ -f said.wav ]; then
+    export LAPSE_CACHE="$WORK/cache"
+    mkdir spoken
+    ffmpeg -v error -y -i said.wav -ar 16000 -ac 1 spoken/line.wav
+    python3 "$HERE/make-fixtures.py" spoken > /dev/null
+
+    # unrelated.srt inside the video stands in for a track that is not the dialogue
+    movie() {
+        ffmpeg -v error -y -f lavfi -i color=c=black:s=160x120:r=5 -i spoken/audio.wav -i spoken/unrelated.srt \
+            -map 0:v -map 1:a -map 2:s -c:v mpeg4 -c:a pcm_s16le -c:s srt -t 150 "$1"
+    }
+
+    echo "== a track inside that does not settle it sends us to the audio"
+    movie doubtful.mkv
+    run doubtful.mkv spoken/shifted.srt --json --dry-run
+    if [ "$status" != "$SOLID" ] || ! echo "$output" | grep -q '"reference":"vad"'; then
+        fail "expected a solid answer from the audio"
+    fi
+    run doubtful.mkv spoken/shifted.srt --json --dry-run --sub-track 0
+    if ! echo "$output" | grep -q '"reference":"embedded"'; then
+        fail "--sub-track was not respected"
+    fi
+
+    echo "== with no audio to go to the track inside is still the answer"
+    ffmpeg -v error -y -i doubtful.mkv -map 0:v -map 0:s -c copy mute.mkv
+    run mute.mkv spoken/shifted.srt --json --dry-run
+    if [ "$status" != "$UNSURE" ] || ! echo "$output" | grep -q '"reference":"embedded"'; then
+        fail "expected the answer from the subtitle track"
+    fi
+
+    echo "== a signs and songs track is not a reference"
+    ffmpeg -v error -y -i mute.mkv -map 0 -c copy -metadata:s:s:0 title="Signs & Songs" signs.mkv
+    run signs.mkv spoken/shifted.srt --dry-run
+    if echo "$output" | grep -q "Using embedded subtitle track"; then
+        fail "the signs track was used"
+    fi
+
+    echo "== sound effects in a track inside the video do not count either"
+    {
+        cat reference.srt
+        sed 's/^line .*/[door slams]/' reference.srt
+        cat spoken/unrelated.srt
+    } > padded.srt
+    ffmpeg -v error -y -i mute.mkv -i padded.srt -map 0:v -map 1:s -c:v copy -c:s srt padded.mkv
+    cues=$(grep -c -- '-->' padded.srt)
+    run padded.mkv spoken/shifted.srt --dry-run
+    if ! echo "$output" | grep -q "with $((cues - 40)) cues"; then
+        fail "expected the 40 [door slams] to be left out of the track inside"
+    fi
+
+    echo "== the commentary is not what gets listened to"
+    ffmpeg -v error -y -f lavfi -i color=c=black:s=160x120:r=5 -f lavfi -i anullsrc=r=16000:cl=mono -i spoken/audio.wav \
+        -map 0:v -map 1:a -map 2:a -c:v mpeg4 -c:a pcm_s16le -t 150 \
+        -disposition:a:0 default+comment -disposition:a:1 0 commented.mkv
+    run commented.mkv spoken/shifted.srt --json --dry-run
+    if [ "$status" != "$SOLID" ]; then
+        fail "expected the second audio track to be used"
+    fi
+    unset LAPSE_CACHE
+fi
 
 cd /
 rm -rf "$WORK"
