@@ -20,6 +20,7 @@
 #include <atomic>
 #include "silero.h"
 #include "srt_parser.h"
+#include "cuetext.h"
 #include <algorithm>
 #include <cctype>
 
@@ -129,7 +130,29 @@ double probe_fps(const char* filename) {
     return fps;
 }
 
-int find_audio_stream(const AVFormatContext* pFormatContext, int wanted) {
+static bool title_has(const AVStream* stream, std::initializer_list<const char*> words) {
+    const AVDictionaryEntry* title = av_dict_get(stream->metadata, "title", nullptr, 0);
+    if (!title) return false;
+    std::string word;
+    for (const char* c = title->value;; c++) {
+        if (isalpha((unsigned char)*c)) {
+            word += (char)tolower((unsigned char)*c);
+            continue;
+        }
+        for (const char* w : words)
+            if (word == w) return true;
+        if (!*c) return false;
+        word.clear();
+    }
+}
+
+// somebody talking over the film, or describing what is on screen
+static bool talks_over(const AVStream* s) {
+    return (s->disposition & (AV_DISPOSITION_COMMENT | AV_DISPOSITION_VISUAL_IMPAIRED | AV_DISPOSITION_DESCRIPTIONS))
+        || title_has(s, {"commentary"});
+}
+
+static int marked_audio_stream(const AVFormatContext* pFormatContext, int wanted) {
     int first = -1;
     int seen = 0;
     for(int i {0}; i < (int)pFormatContext->nb_streams; ++i) {
@@ -146,6 +169,29 @@ int find_audio_stream(const AVFormatContext* pFormatContext, int wanted) {
     }
     if (wanted >= 0) std::cerr << "There is no audio track " << wanted << " in this file\n";
     return first;
+}
+
+int find_audio_stream(const AVFormatContext* pFormatContext, int wanted) {
+    int marked = marked_audio_stream(pFormatContext, wanted);
+    if (wanted >= 0 || marked < 0 || !talks_over(pFormatContext->streams[marked])) return marked;
+
+    int other = -1;
+    for (int i = 0; i < (int)pFormatContext->nb_streams; ++i) {
+        const AVStream* s = pFormatContext->streams[i];
+        if (s->codecpar->codec_type != AVMEDIA_TYPE_AUDIO || talks_over(s)) continue;
+        if (!avcodec_find_decoder(s->codecpar->codec_id)) continue;
+        if (s->disposition & AV_DISPOSITION_DEFAULT) return i;
+        if (other < 0) other = i;
+    }
+    return other < 0 ? marked : other;
+}
+
+// what the cached speech is filed under. a film where the choice moved off a
+// commentary must not get what was heard in the commentary back
+int audio_cache_track(const AVFormatContext* pFormatContext, int wanted) {
+    if (wanted >= 0) return wanted;
+    int chosen = find_audio_stream(pFormatContext);
+    return chosen == marked_audio_stream(pFormatContext, -1) ? -1 : -2 - chosen;
 }
 
 // This is supposed to decode and open the audio from find_audio_stream()
@@ -256,6 +302,7 @@ static int pgs_objects(const AVPacket* p) {
 static std::vector<std::pair<int, int>> read_subtitle_stream(AVFormatContext* fmt, int index) {
     std::vector<std::pair<int, int>> spans;
     std::vector<std::pair<int, bool>> marks;
+    std::vector<std::string> texts;
     AVPacket* packet = av_packet_alloc();
     if (!packet) return spans;
 
@@ -275,16 +322,22 @@ static std::vector<std::pair<int, int>> read_subtitle_stream(AVFormatContext* fm
                 int stop = (id == AV_CODEC_ID_DVD_SUBTITLE) ? spu_stop_ms(packet->data, packet->size) : -1;
                 if (shown >= 0) marks.push_back({start, shown > 0});
                 if (stop > 0) marks.push_back({start + stop, false});
-            } else if (start >= 0 && packet->duration > 0 && !packet_text(packet, id).empty()) {
+            } else if (start >= 0 && packet->duration > 0) {
+                std::string text = packet_text(packet, id);
                 int length = (int)av_rescale_q(packet->duration, tb, millis);
-                if (length > 0 && length < 30000)
+                if (!text.empty() && length > 0 && length < 30000) {
                     spans.push_back({start, start + length});
+                    texts.push_back(text);
+                }
             }
         }
         av_packet_unref(packet);
     }
 
     av_packet_free(&packet);
+
+    spans = drop_junk_cues(spans, texts, nullptr);
+    std::erase(spans, std::pair<int,int>{0, 0});
 
     std::sort(marks.begin(), marks.end());
     for (size_t i = 0; i < marks.size(); i++) {
@@ -312,6 +365,7 @@ std::vector<std::pair<int, int>> embedded_spans(AVFormatContext* fmt, int wanted
         }
         if (stream->disposition & AV_DISPOSITION_FORCED) continue;
         if (stream->disposition & AV_DISPOSITION_HEARING_IMPAIRED) continue;
+        if (title_has(stream, {"signs", "songs", "forced", "commentary"})) continue;
         candidates.push_back(i);
     }
 
@@ -557,8 +611,7 @@ static std::vector<float> analyse(const std::vector<int16_t>& pcm, bool silero) 
     if (loudness.empty()) return {};
 
     if (silero) {
-
-        double boost = getenv("NOBOOST") ? 1.0 : TARGET_LEVEL * 2.0 / std::max(loud_level(loudness), 1e-5);
+        double boost = TARGET_LEVEL * 2.0 / std::max(loud_level(loudness), 1e-5);
         if (boost < 1.0) boost = 1.0;
         if (boost > 12.0) boost = 12.0;
 
