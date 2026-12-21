@@ -351,6 +351,10 @@ static std::vector<std::pair<int, int>> read_subtitle_stream(AVFormatContext* fm
     return spans;
 }
 
+static bool not_dialogue(const AVStream* s) {
+    return title_has(s, {"signs", "songs", "forced", "commentary"});
+}
+
 std::vector<std::pair<int, int>> embedded_spans(AVFormatContext* fmt, int wanted) {
     std::vector<int> candidates;
     int seen = 0;
@@ -365,7 +369,7 @@ std::vector<std::pair<int, int>> embedded_spans(AVFormatContext* fmt, int wanted
         }
         if (stream->disposition & AV_DISPOSITION_FORCED) continue;
         if (stream->disposition & AV_DISPOSITION_HEARING_IMPAIRED) continue;
-        if (title_has(stream, {"signs", "songs", "forced", "commentary"})) continue;
+        if (not_dialogue(stream)) continue;
         candidates.push_back(i);
     }
 
@@ -494,8 +498,12 @@ std::string embedded_text(const char* filename, int wanted) {
         }
         if (!text_subtitle(s->codecpar->codec_id)) continue;
         if (s->disposition & AV_DISPOSITION_FORCED) continue;
-        if (index < 0) index = i;
-        if (s->disposition & AV_DISPOSITION_DEFAULT) { index = i; break; }
+        // the signs of a dubbed release are often the default, take them only when there is nothing else
+        auto worth = [&](int at) {
+            const AVStream* one = fmt->streams[at];
+            return (not_dialogue(one) ? 0 : 2) + ((one->disposition & AV_DISPOSITION_DEFAULT) ? 1 : 0);
+        };
+        if (index < 0 || worth(i) > worth(index)) index = i;
     }
     if (index < 0 || !text_subtitle(fmt->streams[index]->codecpar->codec_id)) { avformat_close_input(&fmt); return ""; }
 

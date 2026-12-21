@@ -587,6 +587,13 @@ if [ -f said.wav ]; then
         fail "the signs track was used"
     fi
 
+    ffmpeg -v error -y -i mute.mkv -i reference.srt -map 0 -map 1 -c copy -metadata:s:s:0 title="Signs & Songs" \
+        -disposition:s:0 default -disposition:s:1 0 both.mkv
+    "$LAPSE" both.mkv --no-backup > /dev/null 2>&1 || true
+    if ! grep -q "^line 1$" both.lapse.srt; then
+        fail "expected the dialogue to be taken out, not the signs"
+    fi
+
     echo "== sound effects in a track inside the video do not count either"
     {
         cat reference.srt
