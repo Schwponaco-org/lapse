@@ -618,6 +618,54 @@ if [ -f said.wav ]; then
     unset LAPSE_CACHE
 fi
 
+# not every box this runs on has python
+if command -v python3 > /dev/null; then
+echo "== made for television: played too fast and cut for adverts"
+python3 - << 'EOF'
+import random
+r = random.Random(1)
+
+
+def ts(ms):
+    ms = round(ms)
+    return "%02d:%02d:%02d,%03d" % (ms // 3600000, ms // 60000 % 60, ms // 1000 % 60, ms % 1000)
+
+
+def write(name, cues):
+    with open(name, "w") as out:
+        for i, (a, b) in enumerate(cues):
+            out.write("%d\n%s --> %s\nline %d\n\n" % (i + 1, ts(a), ts(b), i))
+
+
+talk, t = [], 20000
+while t < 6000000:
+    long = r.uniform(900, 4500)
+    talk.append((t, t + long))
+    t += long + r.expovariate(1 / 2500) + 150
+# what a detector makes of it: late, short, with holes and with noises that are nobody talking
+heard = [(a + r.gauss(80, 200), b - r.uniform(0, 700)) for a, b in talk if r.random() > .2]
+t = 0
+while t < talk[-1][1]:
+    t += r.expovariate(1 / 14000)
+    heard.append((t, t + r.uniform(300, 2500)))
+write("tv_ref.srt", sorted(c for c in heard if c[1] - c[0] > 250))
+write("tv_want.srt", talk)
+adverts = [(1200000 * (i + 1), 120000 + 25000 * i) for i in range(4)]
+late = [sum(long for at, long in adverts if a >= at) for a, _ in talk]
+write("tv.srt", [((a + by) * 23.976 / 25, (b + by) * 23.976 / 25) for (a, b), by in zip(talk, late)])
+EOF
+run tv_ref.srt tv.srt --no-backup --json
+# a line right at an advert can go either way, the rest cannot
+off=$(python3 -c '
+import re
+got, want = ([((int(h) * 60 + int(m)) * 60 + int(s)) * 1000 + int(ms) for h, m, s, ms in
+              re.findall(r"(\d+):(\d\d):(\d\d),(\d\d\d) -->", open(name).read())] for name in ("tv.srt", "tv_want.srt"))
+print(sum(abs(a - b) > 400 for a, b in zip(got, want)))' | tr -d '\r')
+if ! echo "$output" | grep -q '"parts":5,' || [ "$off" -gt 20 ]; then
+    fail "expected the four adverts and the right rate, $off lines are off"
+fi
+fi
+
 cd /
 rm -rf "$WORK"
 echo "engine looks good"

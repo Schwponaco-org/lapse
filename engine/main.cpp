@@ -1338,6 +1338,16 @@ static int run(int argc, const char *argv[], Retry& retry) {
             if (r != 1.0 && sigma2 >= sure_sigma && sigma2 > sigma + 2.0) {
                 choice = "drifting";
                 ratio = seen = r;
+            } else if (double by_slice = slice_framerate(spans, ref_spans, ref_weights, ref_coverage); by_slice != 1.0) {
+                say() << "auto: the slices agree on " << by_slice << " and not on where, so it was cut as well\n";
+                std::vector<std::pair<int,int>> scaled = stretch(spans, by_slice);
+                auto [shift, conf2, margin2, sigma2] = best_offset(scaled, ref_spans, ref_weights, ref_coverage);
+                card.mode = "auto/drifting+recut";
+                card.offset = shift;
+                card.confidence = conf2;
+                card.margin = margin2;
+                std::vector<int> offsets = split_alignment(scaled, ref_spans, ref_weights, p, shift);
+                return save(offsets, mapping, judge_parts(offsets, scaled, margin2, chunk_offsets(scaled, ref_spans, ref_weights, 8, ref_coverage)), by_slice - 1.0);
             } else {
                 if (look_far()) {
                     choice = "recut";
@@ -1366,7 +1376,17 @@ static int run(int argc, const char *argv[], Retry& retry) {
                 card.margin = 1.0;
                 int backing = (worst_sigma >= 4.0) ? MIN_AGREEING : 0;
                 card.agreement = backing ? 1.0 : 0.0;
-                return save(joined, file_mapping, judge(worst_sigma, 1.0, backing));
+                Verdict verdict = judge(worst_sigma, 1.0, backing);
+                // one part of five rarely proves itself alone. when none of them is weak and the whole file stands far out, that will do
+                if (verdict == Verdict::Unsure && worst_sigma >= 0.8 * sure_sigma) {
+                    double whole = sigma_after(file_spans, joined, ref_spans, ref_weights, ref_coverage);
+                    say() << "auto: the weakest part has sigma " << worst_sigma << " and the whole file " << whole << '\n';
+                    if (whole >= 1.5 * sure_sigma) {
+                        card.sigma = whole;
+                        verdict = Verdict::Solid;
+                    }
+                }
+                return save(joined, file_mapping, verdict);
             }
 
             card.mode = "auto/recut";
@@ -1403,11 +1423,11 @@ static int run(int argc, const char *argv[], Retry& retry) {
         if (choice == "shifted") return shifted();
 
         if (choice == "drifting") {
+            // cutting the file up hides a rate that is slightly off behind a stair of small jumps, slices have no cuts to hide behind
             auto fit = [&](double r) {
-                std::vector<std::pair<int,int>> scaled = stretch(spans, r);
-                int at = best_offset(scaled, ref_spans, ref_weights, ref_coverage).offset;
-                std::vector<int> tidied = split_alignment(scaled, ref_spans, ref_weights, p, at, REFINE_WINDOW_MS, REFINE_STEP_MS);
-                return sigma_after(scaled, tidied, ref_spans, ref_weights, ref_coverage);
+                double sum = 0;
+                for (auto& c : chunk_offsets(stretch(spans, r), ref_spans, ref_weights, 8, ref_coverage)) sum += c.sigma;
+                return sum;
             };
             if (seen > 0) {
                 double best = fit(ratio);
@@ -1415,7 +1435,7 @@ static int run(int argc, const char *argv[], Retry& retry) {
                     if (r == ratio || std::abs(r - seen) > 0.004) continue;
                     double got = fit(r);
                     if (got > best) {
-                        say() << "auto: " << r << " fits better than " << ratio << " once the file is cut\n";
+                        say() << "auto: " << r << " fits the slices better than " << ratio << '\n';
                         best = got;
                         ratio = r;
                     }

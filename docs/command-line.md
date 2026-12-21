@@ -121,7 +121,7 @@ Set `LAPSE_PROGRESS=1` to get the progress lines on stderr as well, such as `Lis
 | `auto/drifting+split` | It drifts and was cut as well | `ratio`, then `splits` |
 | `auto/drifting+recut` | It drifts, and a part sits far from the rest | `ratio`, then `splits` |
 | `auto/recut` | The offset changes through the file | `splits` |
-| `auto/joined` | Two parts in one video | `splits` |
+| `auto/joined` | Parts that sit minutes apart, such as two films in one video or long adverts | `splits` |
 | `auto/restart` | The subtitle starts over part way through | `splits` |
 
 | Field | Meaning |
