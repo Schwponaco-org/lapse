@@ -91,7 +91,8 @@ ENGINE = {}
 EXCLUDED = []
 
 engine = None
-engine_lock = threading.Lock()
+# reentrant, the signal handler may land while the main thread holds it
+engine_lock = threading.RLock()
 
 
 def force(child):
@@ -316,6 +317,14 @@ def blocked(path):
     return False
 
 
+# The walk passes hidden folders by, so one the watcher names has to be as well
+def hidden(path):
+    below = [path[len(root):] for root in MEDIA_ROOTS if path.startswith(root + os.sep)]
+    if path in MEDIA_ROOTS or not below:
+        return False
+    return any(part.startswith(".") for part in min(below, key=len).split(os.sep))
+
+
 def normalize(name):
     for ch in "._-[]()+'":
         name = name.replace(ch, " ")
@@ -400,7 +409,7 @@ def scan(path):
     videos = {}
     subtitles = {}
 
-    if blocked(path) or SKIP_DIRS.intersection(path.split(os.sep)):
+    if blocked(path) or hidden(path) or SKIP_DIRS.intersection(path.split(os.sep)):
         return videos, subtitles
 
     for root, dirs, files in os.walk(path):
@@ -564,6 +573,9 @@ def run_batch(conn, batch):
 
     while todo:
         with engine_lock:
+            # a pause during the scan found no engine to stop
+            if not running or paused(conn):
+                return
             engine = subprocess.Popen([LAPSE, "--batch"], stdin=subprocess.PIPE,
                                       stdout=subprocess.PIPE, text=True)
         child = engine
@@ -787,6 +799,13 @@ def run_scan(conn, path, verbose=False):
     run_batch(conn, batch)
 
 
+# A pause drops what is in hand, so keep the folder for when it resumes
+def sync_folder(conn, path, verbose=False):
+    run_scan(conn, path, verbose)
+    if paused(conn):
+        jobs.put(path)
+
+
 class MediaHandler(FileSystemEventHandler):
     def interesting(self, path):
         name = os.path.basename(path)
@@ -921,7 +940,7 @@ def main():
             if not os.path.isdir(root):
                 print("Not mounted, nothing to scan there:", root)
                 continue
-            run_scan(conn, root, verbose=True)
+            sync_folder(conn, root, verbose=True)
     last_scan = time.time()
 
     if SCAN:
@@ -936,13 +955,13 @@ def main():
         for directory in take_pending():
             if not running:
                 break
-            run_scan(conn, directory, verbose=True)
+            sync_folder(conn, directory, verbose=True)
 
         interval = int(setting(conn, "scan_interval", SCAN_INTERVAL))
         if running and interval and time.time() - last_scan > interval:
             if SCAN:
                 for root in MEDIA_ROOTS:
-                    run_scan(conn, root)
+                    sync_folder(conn, root)
             prune_cache()
             last_scan = time.time()
 
