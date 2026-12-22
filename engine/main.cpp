@@ -1306,6 +1306,30 @@ static int run(int argc, const char *argv[], Retry& retry) {
         say() << "auto: " << flat << " of " << slices.size() << " slices back the offset, "
               << sloped << " sit on a line, " << groups << " group(s)\n";
 
+        // 24 and 23.976 are so close that a file cut into a stair of small jumps
+        // fits either, so here too every cut has to pay for itself
+        auto nearest_rate = [&](double ratio, double seen) {
+            auto fit = [&](double r) {
+                std::vector<std::pair<int,int>> scaled = stretch(spans, r);
+                int at = best_offset(scaled, ref_spans, ref_weights, ref_coverage).offset;
+                std::vector<int> tidied = split_alignment(scaled, ref_spans, ref_weights, p, at, REFINE_WINDOW_MS, REFINE_STEP_MS);
+                int jumps = 0;
+                for (size_t i = 1; i < tidied.size(); i++) jumps += tidied[i] != tidied[i - 1];
+                return sigma_after(scaled, tidied, ref_spans, ref_weights, ref_coverage) - jumps;
+            };
+            double best = fit(ratio);
+            for (double r : FRAMERATE_RATIOS) {
+                if (r == ratio || std::abs(r - seen) > 0.004) continue;
+                double got = fit(r);
+                if (got > best) {
+                    say() << "auto: " << r << " fits better than " << ratio << " once the file is cut\n";
+                    best = got;
+                    ratio = r;
+                }
+            }
+            return ratio;
+        };
+
         std::string choice;
         double ratio = 1.0;
         double seen = 0;
@@ -1339,6 +1363,7 @@ static int run(int argc, const char *argv[], Retry& retry) {
                 choice = "drifting";
                 ratio = seen = r;
             } else if (double by_slice = slice_framerate(spans, ref_spans, ref_weights, ref_coverage); by_slice != 1.0) {
+                by_slice = nearest_rate(by_slice, by_slice);
                 say() << "auto: the slices agree on " << by_slice << " and not on where, so it was cut as well\n";
                 std::vector<std::pair<int,int>> scaled = stretch(spans, by_slice);
                 auto [shift, conf2, margin2, sigma2] = best_offset(scaled, ref_spans, ref_weights, ref_coverage);
@@ -1423,24 +1448,7 @@ static int run(int argc, const char *argv[], Retry& retry) {
         if (choice == "shifted") return shifted();
 
         if (choice == "drifting") {
-            // cutting the file up hides a rate that is slightly off behind a stair of small jumps, slices have no cuts to hide behind
-            auto fit = [&](double r) {
-                double sum = 0;
-                for (auto& c : chunk_offsets(stretch(spans, r), ref_spans, ref_weights, 8, ref_coverage)) sum += c.sigma;
-                return sum;
-            };
-            if (seen > 0) {
-                double best = fit(ratio);
-                for (double r : FRAMERATE_RATIOS) {
-                    if (r == ratio || std::abs(r - seen) > 0.004) continue;
-                    double got = fit(r);
-                    if (got > best) {
-                        say() << "auto: " << r << " fits the slices better than " << ratio << '\n';
-                        best = got;
-                        ratio = r;
-                    }
-                }
-            }
+            if (seen > 0) ratio = nearest_rate(ratio, seen);
             std::vector<std::pair<int,int>> scaled = stretch(spans, ratio);
 
             auto [shift, conf2, margin2, sigma2] = best_offset(scaled, ref_spans, ref_weights, ref_coverage);
