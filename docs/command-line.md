@@ -11,6 +11,8 @@ The first argument is what the subtitle should be lined up against. A video is l
 ./lapse movie.en.srt movie.da.srt
 ```
 
+A track inside the video whose title says signs, songs, forced or commentary is passed over. When the answer against the track LAPSE picked would be anything but `solid`, it says so and syncs against the sound instead. The track's answer is the one you get only when the sound cannot be used, with no audio track or no speech in it, or when the sound does worse, `nothing` where the track was `unsure`. A track you name with `--sub-track` is used whatever the verdict.
+
 ## Modes
 
 Without a mode LAPSE uses `auto` and works out for itself whether the file is shifted, drifting, cut, or a mix of those. The other modes are there for when you already know:
@@ -45,8 +47,8 @@ The options can go anywhere on the line.
 | `--no-embedded` | Ignore subtitle tracks inside the video and listen to the sound |
 | `--no-cache` | Do not read or write the cache |
 | `--full-scan` | Accepted for older scripts. The whole film is always listened to |
-| `--audio-track N` | Listen to audio track N, counting from 0, instead of the default one |
-| `--sub-track N` | Use subtitle track N inside the video as the reference |
+| `--audio-track N` | Listen to audio track N, counting from 0. The default is the default track, or another one when that is a commentary or an audio description |
+| `--sub-track N` | Use subtitle track N inside the video as the reference, with no fallback to the sound on a weak answer |
 | `--fps N` | The frame rate to read a MicroDVD file at, instead of asking the video or the file |
 | `--encoding NAME` | Write the result as `utf8`, `utf8-bom`, `utf16le`, `utf16be` or `latin1` |
 | `--snap [ms]` | Move line starts and ends onto picture cuts close by. Default 120 ms |
@@ -117,8 +119,9 @@ Set `LAPSE_PROGRESS=1` to get the progress lines on stderr as well, such as `Lis
 | `auto/shifted+split` | One offset nearly fits, with cuts in it | `offset_ms`, then `splits` |
 | `auto/drifting` | The file drifts, usually a frame rate mismatch | `ratio` and `offset_ms` |
 | `auto/drifting+split` | It drifts and was cut as well | `ratio`, then `splits` |
+| `auto/drifting+recut` | It drifts, and a part sits far from the rest | `ratio`, then `splits` |
 | `auto/recut` | The offset changes through the file | `splits` |
-| `auto/joined` | Two parts in one video | `splits` |
+| `auto/joined` | Parts that sit minutes apart, such as two films in one video or long adverts | `splits` |
 | `auto/restart` | The subtitle starts over part way through | `splits` |
 
 | Field | Meaning |
@@ -145,7 +148,7 @@ echo 'video2.mkv subs2.srt ols' >> jobs.txt
 ./lapse --batch < jobs.txt
 ```
 
-Every line gets exactly one line of JSON back, in the order the jobs came in, whether the job worked or not. A job that failed before it could report gets `{"error":true}`. `--json` is implied. Paths with spaces in them need double quotes. Inside double quotes `\"` stands for a `"` in the path, and every other character, a lone backslash too, is taken as it is. Words without quotes are taken as they are.
+Every line gets exactly one line of JSON back, in the order the jobs came in, whether the job worked or not. A job that failed before it could report gets `{"error":true}`, and one that worked with nothing to report, such as `--undo`, gets `{"error":false}`. `--json` is implied. Paths with spaces in them need double quotes. Inside double quotes `\"` stands for a `"` in the path, and every other character, a lone backslash too, is taken as it is. Words without quotes are taken as they are.
 
 ## Moving a subtitle to another release
 

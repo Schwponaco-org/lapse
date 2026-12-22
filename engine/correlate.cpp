@@ -274,6 +274,27 @@ std::vector<Chunk> chunk_offsets(const std::vector<std::pair<int, int>>& read_sr
     return chunks;
 }
 
+// Cut as well as stretched, no frame rate gives the whole file one offset. The
+// slices between the cuts still lock on at the right one and at no other
+double slice_framerate(const std::vector<std::pair<int, int>>& read_srt, const std::vector<std::pair<int, int>>& reference_spans, const std::vector<float>& reference_weights, double coverage) {
+    double best = 1.0;
+    int most = 0, plain = 0;
+    double top = -1;
+    for (double ratio : FRAMERATE_RATIOS) {
+        int locked = 0;
+        double sum = 0;
+        for (auto& c : chunk_offsets(stretch(read_srt, ratio), reference_spans, reference_weights, 8, coverage)) {
+            if (c.sigma < 6.0) continue;
+            locked++;
+            sum += c.sigma;
+        }
+        if (ratio == 1.0) plain = locked;
+        say() << "ratio " << ratio << ": " << locked << " slices lock on, " << sum << '\n';
+        if (sum > top) { best = ratio; most = locked; top = sum; }
+    }
+    return most >= 4 && most >= plain + 3 ? best : 1.0;
+}
+
 std::vector<int> backward_jumps(const std::vector<std::pair<int, int>>& read_srt) {
     std::vector<int> cuts;
     int n = (int)read_srt.size();
@@ -417,6 +438,20 @@ double snap_ratio(double ratio) {
     return best;
 }
 
+static const double START_W = 0.5;
+static const int START_REACH_MS = 500;
+
+// Where people never stop talking every offset overlaps something, and only the
+// places where a line starts can tell two of them apart. at has to go up from
+// one call to the next, k remembers how far along the spans we are
+static double start_score(int at, const std::vector<std::pair<int,int>>& reference_spans, size_t& k) {
+    while (k < reference_spans.size() && reference_spans[k].first < at) k++;
+    int away = START_REACH_MS;
+    if (k < reference_spans.size()) away = std::min(away, reference_spans[k].first - at);
+    if (k > 0) away = std::min(away, at - reference_spans[k - 1].first);
+    return START_W * (1.0 - (double)away / START_REACH_MS);
+}
+
 //  Same idea as best_offset but for a single span, and instead of the best
 // offset we keep the whole score for every offset in the window. Sampling it
 // every 10ms rather than every millisecond is what makes split mode fit in
@@ -468,6 +503,7 @@ std::vector<double> score_curve(const std::pair<int,int>& span, const std::vecto
     double current_slope = 0;
     int sig_last = slope_changes.empty() ? lo : slope_changes[0].first;
     size_t j = 0;
+    size_t near = std::max(0, first - 1);
 
     for (int offset : grid) {
         while (j < slope_changes.size() && slope_changes[j].first <= offset) {
@@ -478,7 +514,7 @@ std::vector<double> score_curve(const std::pair<int,int>& span, const std::vecto
         }
         fvalue += current_slope * (offset - sig_last);
         sig_last = offset;
-        curve.push_back(fvalue);
+        curve.push_back(fvalue + start_score(span.first + offset, reference_spans, near));
     }
 
     return curve;
@@ -493,7 +529,8 @@ static double span_score(const std::pair<int,int>& span, const std::vector<std::
     int lo = (int)(std::lower_bound(reference_spans.begin(), reference_spans.end(), std::make_pair(from, from),
         [](const std::pair<int,int>& a, const std::pair<int,int>& b) { return a.second < b.second; }) - reference_spans.begin());
 
-    double total = 0;
+    size_t near = std::max(0, lo - 1);
+    double total = start_score(from, reference_spans, near);
     for (int k = lo; k < (int)reference_spans.size() && reference_spans[k].first < to; k++) {
         int overlap = std::min(reference_spans[k].second, to) - std::max(reference_spans[k].first, from);
         if (overlap <= 0) continue;
@@ -687,7 +724,8 @@ std::vector<int> split_alignment(const std::vector<std::pair<int,int>>& read_srt
             bool back = to + 1 >= n || (from > 0 && before >= after);
             for (int k = from; k <= to; k++) offsets[k] = back ? offsets[from - 1] : offsets[to + 1];
             if (!back) continue;
-        } else if (std::abs(got.offset) <= 2 * step_ms) {
+        } else if (std::abs(got.offset) <= std::max(2 * step_ms, START_REACH_MS / 2)) {
+            // the search leans on where lines start, the offset itself is always measured by overlap
             for (int k = from; k <= to; k++) offsets[k] += got.offset;
         }
 

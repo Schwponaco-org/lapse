@@ -20,11 +20,13 @@
 #include <cmath>
 #include <fstream>
 #include <sstream>
+#include <iomanip>
 #include <filesystem>
 #include <climits>
 #include <chrono>
 #include <random>
 #include <numeric>
+#include <optional>
 #ifdef _WIN32
     #define WIN32_LEAN_AND_MEAN
     #include <windows.h>
@@ -61,7 +63,6 @@ static double fps_from_length(const std::string& sub_path, const std::string& ot
     auto [ours, _o] = process_spans(read_subtitle(sub_path));
     auto [theirs, _t] = process_spans(read_subtitle(other_path));
     set_sub_fps(0);
-    set_threads(0);
     if (ours.empty() || theirs.empty()) return 0;
 
     double we_run = ours.back().second - ours.front().first;
@@ -194,7 +195,7 @@ static std::filesystem::path cache_path(const std::string& video, int track, boo
     std::string film = std::filesystem::weakly_canonical(video, ec).string();
     if (ec || film.empty()) film = video;
     std::string key = film + "|" + std::to_string((long long)size) + "|" + std::to_string((long long)written.time_since_epoch().count()) + "|" + std::to_string(track);
-    key += subtitles ? "|sub" : silero_open() ? "|silero" : "|fvad";
+    key += subtitles ? "|sub2" : silero_open() ? "|silero" : "|fvad";
     unsigned long long hash = 1469598103934665603ULL;
     for (char c : key) {
         hash ^= (unsigned char)c;
@@ -315,6 +316,14 @@ static const int MIN_AGREEING = 3;
 
 enum class Verdict { Solid, Unsure, Nothing };
 
+
+// A track inside the video can be the wrong thing to line up by, so an answer
+// from one that is short of solid gets a second go against the audio
+struct Retry {
+    bool audio = false;
+    std::optional<Verdict> embedded;   // how well the track did, once the audio has been asked for
+};
+static const int AGAIN = -2;
 
 static bool worth_splitting(const std::vector<int>& offsets, int base, int reach = 60000) {
     int runs = 0;
@@ -511,7 +520,7 @@ static void report(const Report& r) {
     std::cout << "{\"mode\":\"" << r.mode << "\""
               << ",\"reference\":\"" << r.reference << "\""
               << ",\"offset_ms\":" << r.offset
-              << ",\"ratio\":" << r.ratio
+              << ",\"ratio\":" << std::setprecision(9) << r.ratio << std::setprecision(6)
               << ",\"confidence\":" << r.confidence
               << ",\"margin\":" << r.margin
               << ",\"sigma\":" << r.sigma
@@ -567,12 +576,13 @@ static std::vector<std::pair<int,int>> speech_of(const std::string& path, int au
     std::vector<std::pair<int,int>> spans;
     std::vector<float> weights;
     double coverage = 1.0;
-    std::filesystem::path cache = use_cache ? cache_path(path, audio_track) : std::filesystem::path{};
-    if (!cache.empty() && load_spans(cache, spans, weights, coverage)) return spans;
-
     Media media;
     media.file = open_file(path.c_str());
     if (!media.file) return {};
+
+    std::filesystem::path cache = use_cache ? cache_path(path, audio_cache_track(media.file, audio_track)) : std::filesystem::path{};
+    if (!cache.empty() && load_spans(cache, spans, weights, coverage)) return spans;
+
     int stream = find_audio_stream(media.file, audio_track);
     media.audio = open_audio_decoder(media.file, stream);
     if (!media.audio) return {};
@@ -603,7 +613,7 @@ static std::vector<std::pair<int,int>> embedded_timings(AVFormatContext* file, c
     return spans;
 }
 
-int run(int argc, const char *argv[]) {
+static int run(int argc, const char *argv[], Retry& retry) {
     sure_sigma = SURE_SIGMA;
     keep_output_charset();
     set_sub_fps(0);
@@ -929,19 +939,26 @@ int run(int argc, const char *argv[]) {
     std::filesystem::path cache;
 
     if (is_subtitle(ref_path)) {
-        auto [rs, _] = process_spans(read_subtitle(ref_path));
+        auto [rs, _] = process_spans(drop_junk_cues(read_subtitle(ref_path), read_cue_text(ref_path), nullptr));
         ref_spans = rs;
     } else {
         AVC = open_file(ref_path.c_str());
         if (!AVC) return 1;
 
 
-        if (use_embedded) {
+        // the audio was no help, so the track we doubted is what there is
+        auto back_to_track = [&]() {
+            say() << "Nothing to get from the audio, staying with the subtitle track\n";
+            retry.audio = false;
+            return AGAIN;
+        };
+
+        if (use_embedded && !retry.audio) {
             auto [rs, _] = process_spans(embedded_timings(AVC, ref_path, sub_track, use_cache));
             ref_spans = rs;
         }
 
-        cache = use_cache ? cache_path(ref_path, audio_track) : std::filesystem::path{};
+        cache = use_cache ? cache_path(ref_path, audio_cache_track(AVC, audio_track)) : std::filesystem::path{};
         if (!cache.empty()) say() << "Cache: " << cache.string() << '\n';
         if (ref_spans.empty() && !cache.empty() && load_spans(cache, ref_spans, ref_weights, ref_coverage)) {
             if (full_scan && ref_coverage < 1.0) {
@@ -958,13 +975,13 @@ int run(int argc, const char *argv[]) {
             OAD = open_audio_decoder(AVC, audio_stream_index);
             if (!OAD) {
                 std::cerr << "No audio track we can decode in: " << ref_path << '\n';
-                return 1;
+                return retry.audio ? back_to_track() : 1;
             }
 
             std::vector<float> profile = speech_profile(AVC, OAD, audio_stream_index, full_scan ? 0 : 30, &ref_coverage);
             if (profile.empty()) {
                 std::cerr << "Got no audio out of: " << ref_path << '\n';
-                return 1;
+                return retry.audio ? back_to_track() : 1;
             }
 
             auto [rs, w] = reference_spans(profile);
@@ -988,7 +1005,9 @@ int run(int argc, const char *argv[]) {
 
     if (ref_spans.empty()) {
         std::cerr << "No speech found in: " << ref_path << '\n';
-        return 1;
+        if (!retry.audio) return 1;
+        retry.audio = false;
+        return AGAIN;
     }
     say() << "Lining up " << spans.size() << " cues against " << ref_spans.size() << " stretches of speech\n";
 
@@ -1083,6 +1102,20 @@ int run(int argc, const char *argv[]) {
             cuts = picture_cuts(ref_path.c_str());
     }
 
+    // asked before --force has a say, and before anything is written or reported
+    auto again = [&](Verdict verdict) {
+        if (retry.audio) {
+            if (verdict <= *retry.embedded) return false;
+            say() << "The audio does worse than the subtitle track, staying with the track\n";
+            retry.audio = false;
+            return true;
+        }
+        if (card.reference != "embedded" || sub_track >= 0 || retry.embedded || verdict == Verdict::Solid) return false;
+        say() << "The subtitle track inside does not settle it, trying the audio\n";
+        retry = {true, verdict};
+        return true;
+    };
+
     // solid overwrites, anything short of that goes next to the original
     auto settle = [&](Verdict verdict) {
         if (force) verdict = Verdict::Solid;
@@ -1123,6 +1156,7 @@ int run(int argc, const char *argv[]) {
     };
 
     auto save = [&](const std::vector<int>& offs, const std::vector<int>& map, Verdict verdict, double slope = 0.0) {
+        if (again(verdict)) return AGAIN;
         card.ratio = 1.0 + slope;
 
         std::vector<int> offsets = offs;
@@ -1165,6 +1199,7 @@ int run(int argc, const char *argv[]) {
     };
 
     auto save_ols = [&](double slope, double intercept, Verdict verdict) {
+        if (again(verdict)) return AGAIN;
         card.ratio = 1.0 + slope;
         card.offset = (int)std::lround(intercept * 1000.0);
         card.offsets.assign(1, card.offset);
@@ -1271,6 +1306,30 @@ int run(int argc, const char *argv[]) {
         say() << "auto: " << flat << " of " << slices.size() << " slices back the offset, "
               << sloped << " sit on a line, " << groups << " group(s)\n";
 
+        // 24 and 23.976 are so close that a file cut into a stair of small jumps
+        // fits either, so here too every cut has to pay for itself
+        auto nearest_rate = [&](double ratio, double seen, int window_ms, int step_ms) {
+            auto fit = [&](double r) {
+                std::vector<std::pair<int,int>> scaled = stretch(spans, r);
+                int at = best_offset(scaled, ref_spans, ref_weights, ref_coverage).offset;
+                std::vector<int> tidied = split_alignment(scaled, ref_spans, ref_weights, p, at, window_ms, step_ms);
+                int jumps = 0;
+                for (size_t i = 1; i < tidied.size(); i++) jumps += tidied[i] != tidied[i - 1];
+                return sigma_after(scaled, tidied, ref_spans, ref_weights, ref_coverage) - jumps;
+            };
+            double best = fit(ratio);
+            for (double r : FRAMERATE_RATIOS) {
+                if (r == ratio || std::abs(r - seen) > 0.004) continue;
+                double got = fit(r);
+                if (got > best) {
+                    say() << "auto: " << r << " fits better than " << ratio << " once the file is cut\n";
+                    best = got;
+                    ratio = r;
+                }
+            }
+            return ratio;
+        };
+
         std::string choice;
         double ratio = 1.0;
         double seen = 0;
@@ -1303,6 +1362,17 @@ int run(int argc, const char *argv[]) {
             if (r != 1.0 && sigma2 >= sure_sigma && sigma2 > sigma + 2.0) {
                 choice = "drifting";
                 ratio = seen = r;
+            } else if (double by_slice = slice_framerate(spans, ref_spans, ref_weights, ref_coverage); by_slice != 1.0) {
+                by_slice = nearest_rate(by_slice, by_slice, SPLIT_WINDOW_MS, SPLIT_COARSE_MS);
+                say() << "auto: the slices agree on " << by_slice << " and not on where, so it was cut as well\n";
+                std::vector<std::pair<int,int>> scaled = stretch(spans, by_slice);
+                auto [shift, conf2, margin2, sigma2] = best_offset(scaled, ref_spans, ref_weights, ref_coverage);
+                card.mode = "auto/drifting+recut";
+                card.offset = shift;
+                card.confidence = conf2;
+                card.margin = margin2;
+                std::vector<int> offsets = split_alignment(scaled, ref_spans, ref_weights, p, shift);
+                return save(offsets, mapping, judge_parts(offsets, scaled, margin2, chunk_offsets(scaled, ref_spans, ref_weights, 8, ref_coverage)), by_slice - 1.0);
             } else {
                 if (look_far()) {
                     choice = "recut";
@@ -1331,7 +1401,17 @@ int run(int argc, const char *argv[]) {
                 card.margin = 1.0;
                 int backing = (worst_sigma >= 4.0) ? MIN_AGREEING : 0;
                 card.agreement = backing ? 1.0 : 0.0;
-                return save(joined, file_mapping, judge(worst_sigma, 1.0, backing));
+                Verdict verdict = judge(worst_sigma, 1.0, backing);
+                // one part of five rarely proves itself alone. when none of them is weak and the whole file stands far out, that will do
+                if (verdict == Verdict::Unsure && worst_sigma >= 0.8 * sure_sigma) {
+                    double whole = sigma_after(file_spans, joined, ref_spans, ref_weights, ref_coverage);
+                    say() << "auto: the weakest part has sigma " << worst_sigma << " and the whole file " << whole << '\n';
+                    if (whole >= 1.5 * sure_sigma) {
+                        card.sigma = whole;
+                        verdict = Verdict::Solid;
+                    }
+                }
+                return save(joined, file_mapping, verdict);
             }
 
             card.mode = "auto/recut";
@@ -1368,24 +1448,7 @@ int run(int argc, const char *argv[]) {
         if (choice == "shifted") return shifted();
 
         if (choice == "drifting") {
-            auto fit = [&](double r) {
-                std::vector<std::pair<int,int>> scaled = stretch(spans, r);
-                int at = best_offset(scaled, ref_spans, ref_weights, ref_coverage).offset;
-                std::vector<int> tidied = split_alignment(scaled, ref_spans, ref_weights, p, at, REFINE_WINDOW_MS, REFINE_STEP_MS);
-                return sigma_after(scaled, tidied, ref_spans, ref_weights, ref_coverage);
-            };
-            if (seen > 0) {
-                double best = fit(ratio);
-                for (double r : FRAMERATE_RATIOS) {
-                    if (r == ratio || std::abs(r - seen) > 0.004) continue;
-                    double got = fit(r);
-                    if (got > best) {
-                        say() << "auto: " << r << " fits better than " << ratio << " once the file is cut\n";
-                        best = got;
-                        ratio = r;
-                    }
-                }
-            }
+            if (seen > 0) ratio = nearest_rate(ratio, seen, REFINE_WINDOW_MS, REFINE_STEP_MS);
             std::vector<std::pair<int,int>> scaled = stretch(spans, ratio);
 
             auto [shift, conf2, margin2, sigma2] = best_offset(scaled, ref_spans, ref_weights, ref_coverage);
@@ -1461,6 +1524,14 @@ static std::vector<std::string> split_job(const std::string& line) {
     return tokens;
 }
 
+static int sync_job(int argc, const char *argv[]) {
+    Retry retry;
+    int code;
+    do code = run(argc, argv, retry);
+    while (code == AGAIN);
+    return code;
+}
+
 static int run_batch() {
     std::string line;
     while (std::getline(std::cin, line)) {
@@ -1474,14 +1545,17 @@ static int run_batch() {
 
         std::ostringstream captured;
         std::streambuf* old = std::cout.rdbuf(captured.rdbuf());
+        int code = 1;
         try {
-            run((int)argv.size(), argv.data());
+            code = sync_job((int)argv.size(), argv.data());
         } catch (const std::exception& e) {
             std::cerr << e.what() << '\n';
         }
         std::cout.rdbuf(old);
 
-        std::cout << (captured.str().empty() ? "{\"error\":true}\n" : captured.str());
+        // --undo works without a word on stdout, that is not a failed job
+        if (!captured.str().empty()) std::cout << captured.str();
+        else std::cout << (code == 0 ? "{\"error\":false}\n" : "{\"error\":true}\n");
         std::cout.flush();
     }
     return 0;
@@ -1493,7 +1567,7 @@ int main(int argc, const char *argv[]) {
 #endif
     try {
         bool batch = argc > 1 && std::string(argv[1]) == "--batch";
-        int result = batch ? run_batch() : run(argc, argv);
+        int result = batch ? run_batch() : sync_job(argc, argv);
         silero_close();
         return result;
     } catch (const std::exception& e) {

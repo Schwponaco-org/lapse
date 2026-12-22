@@ -14,6 +14,7 @@
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 import codecs
+import filecmp
 import os
 import re
 import shutil
@@ -293,8 +294,14 @@ def convert(path, want, drop):
         raise RuntimeError(os.path.basename(path) + " is " + want + " already")
 
     cues = cues_of(path)
-    if os.path.exists(target) and not os.path.exists(target + ".bak"):
-        shutil.copy2(target, target + ".bak")
+    if os.path.exists(target):
+        backup, number = target + ".bak", 1
+        # never count a copy of something else as the backup
+        while os.path.exists(backup) and not filecmp.cmp(target, backup, shallow=False):
+            number += 1
+            backup = "%s.bak%d" % (target, number)
+        if not os.path.exists(backup):
+            shutil.copy2(target, backup)
 
     with open(target + ".part", "w", encoding="utf-8") as file:
         file.writelines(WRITERS[want](cues))

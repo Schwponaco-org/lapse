@@ -193,9 +193,9 @@ bool silero_open() {
 
     if (!ok(ort->CreateEnv(ORT_LOGGING_LEVEL_ERROR, "lapse", &env))) return false;
     if (!ok(ort->CreateSessionOptions(&options))) return false;
-    ort->SetIntraOpNumThreads(options, 1);
-    ort->SetInterOpNumThreads(options, 1);
-    ort->SetSessionGraphOptimizationLevel(options, ORT_ENABLE_ALL);
+    ok(ort->SetIntraOpNumThreads(options, 1));
+    ok(ort->SetInterOpNumThreads(options, 1));
+    ok(ort->SetSessionGraphOptimizationLevel(options, ORT_ENABLE_ALL));
 
     if (!ok(ort->CreateSession(env, model.c_str(), options, &session))) {
         session = nullptr;

@@ -99,7 +99,12 @@ static void save_bytes(const char* output_path, const std::string& data) {
     // the new file would get the default mode, which opens up a private one
     std::filesystem::file_status was = std::filesystem::status(target, ec);
     if (std::filesystem::exists(was)) std::filesystem::permissions(temp_path, was.permissions(), ec);
-    std::filesystem::rename(temp_path, target);
+    std::filesystem::rename(temp_path, target, ec);
+    if (ec) {
+        std::string why = ec.message();
+        std::filesystem::remove(temp_path, ec);
+        throw std::runtime_error("Cannot write subtitle: " + std::string(output_path) + ", " + why);
+    }
 }
 
 static void save_file(const char* output_path, const std::string& text) {

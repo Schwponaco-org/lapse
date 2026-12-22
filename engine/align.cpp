@@ -46,7 +46,7 @@ static int ref_bins = 0;
 static std::vector<std::pair<int,int>> ref;
 static std::vector<float> ref_w;
 static std::vector<int> starts;
-static const void* base_key = nullptr;
+static std::vector<std::pair<int,int>> base_cues;
 
 struct Plan {
     int nfft = 0, reach = 0;
@@ -167,7 +167,7 @@ static void plan_for(Plan& p, int reach) {
 
 void align_setup(const std::vector<std::pair<int,int>>& spans, const std::vector<float>& weights) {
     align_drop();
-    base_key = nullptr;
+    base_cues.clear();
     if (spans.size() < 4) return;
 
     ref = spans;
@@ -387,17 +387,11 @@ static double sigmas(double got, double mean, double sd) {
     return z < 0 ? 0 : z;
 }
 
-static size_t base_len = 0;
-static int base_edge = 0;
-static int base_start = 0;
 static double bunch_mean = 0, bunch_sd = 1, over_mean = 0, over_sd = 1;
 
 static void baseline(const std::vector<std::pair<int,int>>& cues) {
-    if (base_key == cues.data() && base_len == cues.size() && base_edge == cues.back().second && base_start == cues.front().first) return;
-    base_key = cues.data();
-    base_len = cues.size();
-    base_edge = cues.back().second;
-    base_start = cues.front().first;
+    if (base_cues == cues) return;
+    base_cues = cues;
 
     std::mt19937 rng(12345);
     std::uniform_int_distribution<int> pick(-900000, 900000);

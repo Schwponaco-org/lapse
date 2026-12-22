@@ -274,6 +274,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Test the service without a container
+        run: python3 .github/scripts/test-service.py
+
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
 

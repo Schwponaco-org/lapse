@@ -21,7 +21,7 @@ From there you can:
 - **Translate.** Pick subtitles, give a language code and send them off. See [Translation](#translation).
 - **Shift.** Move a subtitle by hand, in milliseconds, for when a sync came out close but not quite right. The first lines are shown before and after as you type for `.srt`, `.vtt`, `.ass` and `.ssa`, and you choose whether the result goes next to the original or over it. Nothing is decoded, so it is instant, and it works on every format the engine writes.
 - **Sync subtitles to a reference.** For a film with several subtitle tracks where one is already right. Lines every other track up against it, or just the one you pick. The sound is not used, so it is quick, and usually more exact than syncing each track on its own. Give a video instead of a subtitle when the subtitle was made for that copy of the film, and it is moved to its own video by the sound of the two (`--from`).
-- **Convert.** Write a subtitle out as `.srt`, `.vtt`, `.ass` or `.ssa`. The original stays unless you tick the box. A file already at the new name is kept as `.bak` first.
+- **Convert.** Write a subtitle out as `.srt`, `.vtt`, `.ass` or `.ssa`. The original stays unless you tick the box. A file already at the new name is kept as `.bak` first, or as `.bak2` and so on when the `.bak` there holds something else.
 - **Film counts.** The line under the tiles says how many films are fully synced, partly synced or untouched. Subtitle tracks inside the video are left out of the count unless you tick `Count embedded tracks too`.
 - **Change the engine settings.** Mode, where results go, confidence and every switch the command line has, under Settings. See [Engine settings](#engine-settings).
 - **Light or dark.** The button in the corner follows your system until you press it, then stays on your choice. Each browser remembers its own.
@@ -57,7 +57,7 @@ services:
 
 There is no login, so keep the port on your own network. Results are cached under `/data/cache`, like the rest of the container's work.
 
-`GET /api/version` answers `{"version": "2.6.0"}`.
+`GET /api/version` answers `{"version": "2.6.1"}`.
 
 `POST /api/sync` takes a JSON body:
 
@@ -163,7 +163,7 @@ If you already use [Lingarr](https://github.com/lingarr-translate/lingarr) or so
 
 Subtitles are paired with videos by file name, inside the same folder. If the subtitles sit in a folder of their own, like the `Subs` folder many releases have, the folder above is checked too.
 
-Language and tag words such as `en`, `danish`, `forced` and `sdh` are ignored when names are compared, so one video can have several subtitles. Episode numbers have to match, so `S01E01` never gets the subtitle for `S01E02`. When a folder has only one video, every subtitle in it belongs to that video.
+Language and tag words such as `en`, `danish`, `forced` and `sdh` are ignored when names are compared, so one video can have several subtitles. Episode numbers have to match, so `S01E01` never gets the subtitle for `S01E02`. A video that holds two episodes, such as `S01E01E02`, `S01E01-E02` or `S01E01-02`, takes the subtitle for either one unless that episode also has a video of its own. Fansub names without a season, such as `My Show - 03`, have to agree on the number too. Two names whose years are more than one apart are not paired on the words they share. When a folder has only one video, every subtitle in it belongs to that video.
 
 A new file is left alone until it stops changing, so a download that is still being written is not touched. Full rescans catch anything the file events missed, which is what `SCAN_INTERVAL` and `POLLING` are for on network storage.
 
