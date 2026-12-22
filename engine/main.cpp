@@ -1308,11 +1308,11 @@ static int run(int argc, const char *argv[], Retry& retry) {
 
         // 24 and 23.976 are so close that a file cut into a stair of small jumps
         // fits either, so here too every cut has to pay for itself
-        auto nearest_rate = [&](double ratio, double seen) {
+        auto nearest_rate = [&](double ratio, double seen, int window_ms, int step_ms) {
             auto fit = [&](double r) {
                 std::vector<std::pair<int,int>> scaled = stretch(spans, r);
                 int at = best_offset(scaled, ref_spans, ref_weights, ref_coverage).offset;
-                std::vector<int> tidied = split_alignment(scaled, ref_spans, ref_weights, p, at, REFINE_WINDOW_MS, REFINE_STEP_MS);
+                std::vector<int> tidied = split_alignment(scaled, ref_spans, ref_weights, p, at, window_ms, step_ms);
                 int jumps = 0;
                 for (size_t i = 1; i < tidied.size(); i++) jumps += tidied[i] != tidied[i - 1];
                 return sigma_after(scaled, tidied, ref_spans, ref_weights, ref_coverage) - jumps;
@@ -1363,7 +1363,7 @@ static int run(int argc, const char *argv[], Retry& retry) {
                 choice = "drifting";
                 ratio = seen = r;
             } else if (double by_slice = slice_framerate(spans, ref_spans, ref_weights, ref_coverage); by_slice != 1.0) {
-                by_slice = nearest_rate(by_slice, by_slice);
+                by_slice = nearest_rate(by_slice, by_slice, SPLIT_WINDOW_MS, SPLIT_COARSE_MS);
                 say() << "auto: the slices agree on " << by_slice << " and not on where, so it was cut as well\n";
                 std::vector<std::pair<int,int>> scaled = stretch(spans, by_slice);
                 auto [shift, conf2, margin2, sigma2] = best_offset(scaled, ref_spans, ref_weights, ref_coverage);
@@ -1448,7 +1448,7 @@ static int run(int argc, const char *argv[], Retry& retry) {
         if (choice == "shifted") return shifted();
 
         if (choice == "drifting") {
-            if (seen > 0) ratio = nearest_rate(ratio, seen);
+            if (seen > 0) ratio = nearest_rate(ratio, seen, REFINE_WINDOW_MS, REFINE_STEP_MS);
             std::vector<std::pair<int,int>> scaled = stretch(spans, ratio);
 
             auto [shift, conf2, margin2, sigma2] = best_offset(scaled, ref_spans, ref_weights, ref_coverage);
